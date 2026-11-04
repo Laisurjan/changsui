@@ -38,7 +38,7 @@ for (const meta of idx) {
       if (p.fog !== "open") for (const nm of names) assert.ok(!json.includes(`"${nm}"`), `出現真名 ${nm}`);
       if (C.hidesYears(p)) {
         const y0 = +p.dates[p.start].slice(0, 4), y1 = +p.dates[p.start + 8].slice(0, 4);
-        const strip = json.replace(/"(date|from)":"\d{4}-[\d-]+"/g, "").replace(/"dates":\[[^\]]*\]/, "").replace(/"year_range":"[^"]*"/, "");
+        const strip = json.replace(/"(date|from)":"\d{4}-[\d-]+"/g, "").replace(/"dates":\[[^\]]*\]/, "").replace(/"year_range":"[^"]*"/, "").replace(/"blind_label":"[^"]*"/, ""); // 兩者都是刻意給的年代線索
         const yrs = [...strip.matchAll(/(?<![\d.,])(1[89]\d\d|20[0-2]\d)(?![\d.,%])/g)]
           .filter((m) => +m[1] >= y0 - 60 && +m[1] <= y1 + 5 && !/^\s*(點|元|美元|日圓|韓元|萬|億|桶|股|人|公克|盎司|名|件|家|檔)/.test(strip.slice(m.index + 4)))
           .map((m) => strip.slice(Math.max(0, m.index - 20), m.index + 10));

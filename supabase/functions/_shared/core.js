@@ -38,7 +38,7 @@ function scrub(v, hide, lo, hi) {
     const o = {};
     for (const [k, x] of Object.entries(v)) {
       if (["cite", "sources", "secret", "real_who", "lag_note", "salary_cite"].includes(k)) continue;
-      o[k] = k === "date" || k === "from" || k === "dates" ? x : scrub(x, hide, lo, hi);
+      o[k] = ["date", "from", "dates", "blind_label"].includes(k) ? x : scrub(x, hide, lo, hi); // blind_label（某國，1970 年代）是刻意給的線索，不遮
     }
     return o;
   }
