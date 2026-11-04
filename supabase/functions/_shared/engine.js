@@ -1,4 +1,4 @@
-// 長穗投資教室 2.0 引擎：純函式，不碰 DOM。瀏覽器與 node --test 共用。
+// 花商投資教室 2.0 引擎：純函式，不碰 DOM。瀏覽器與 node --test 共用。
 // 時間點 i（0–8）＝ pack.dates[pack.start + i]。在時間點 i 下單、以 i 的價格成交；推進到 i+1 才結算損益。
 
 export const ROUNDS = 8;

@@ -1,4 +1,4 @@
--- 長穗投資教室 2.0 資料庫
+-- 花商投資教室 2.0 資料庫
 -- 原則：所有資料表對前端一律關閉（RLS 開啟且不給任何 policy），只透過 Edge Function（service role）存取。
 -- 唯一例外是 sessions_public 檢視：學生端輪詢「現在第幾回合、倒數到幾點」，只含不敏感欄位。
 
@@ -81,6 +81,11 @@ alter table students enable row level security;
 alter table tokens enable row level security;
 alter table sessions enable row level security;
 alter table plays enable row level security;
+
+-- 專案設定為「新資料表不自動開放」，所以明確只給伺服器函式（service_role）權限；anon／authenticated 一律沒有
+grant usage on schema public to service_role;
+grant all on all tables in schema public to service_role;
+revoke all on all tables in schema public from anon, authenticated;
 
 -- 學生端輪詢用：只有狀態、回合、倒數，沒有任何劇本內容
 create view sessions_public as

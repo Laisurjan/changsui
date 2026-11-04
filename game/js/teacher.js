@@ -1,4 +1,4 @@
-// 長穗投資教室 2.0 老師控制台：班級與名單、劇本資料、開場次、課堂控制（倒數、號外、收盤、投影）、開榜、匯出、學期總榜
+// 花商投資教室 2.0 老師控制台：班級與名單、劇本資料、開場次、課堂控制（倒數、號外、收盤、投影）、開榜、匯出、學期總榜
 import { CONFIG } from "./config.js";
 import { BADGES, TEACHER_BADGES } from "./engine.js";
 import { avatar, AVCLIP } from "./art.js";
@@ -40,7 +40,7 @@ async function api(action, body = {}) {
 
 function viewLogin(msg = "") {
   app.innerHTML = `<main class="wrap tmain" style="max-width:520px">
-    <div class="row"><span class="seal-mark">穗</span><h1>長穗控制台</h1></div>
+    <div class="row"><span class="seal-mark">商</span><h1>花商控制台</h1></div>
     <form class="card" id="lf" style="display:grid;gap:12px">
       <label class="field">老師帳號 email<input name="email" type="email" autocomplete="username"></label>
       <label class="field">密碼<input name="pw" type="password" autocomplete="current-password"></label>
@@ -71,7 +71,7 @@ const packTitle = (code) => { const p = T.ov.packs.find((x) => x.code === code);
 function render() {
   clearInterval(refreshId); clearInterval(tickId);
   const tabs = [["session", "課堂"], ["class", "班級與名單"], ["packs", "劇本資料"], ["semester", "學期總榜"]];
-  app.innerHTML = `<header class="tnav"><span class="seal-mark" style="margin:6px 10px;width:34px;height:34px;font-size:20px">穗</span>
+  app.innerHTML = `<header class="tnav"><span class="seal-mark" style="margin:6px 10px;width:34px;height:34px;font-size:20px">商</span>
     ${tabs.map(([k, t]) => `<button data-a="tab" data-v="${k}" aria-selected="${T.tab === k}">${t}</button>`).join("")}
     <span style="margin-left:auto;display:flex;align-items:center;gap:8px;padding:0 12px">
       <select id="clsSel" style="border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:6px">${T.ov.classes.map((c) => `<option value="${c.id}" ${c.id === T.classId ? "selected" : ""}>${esc(c.name)}（${c.code}）</option>`).join("") || "<option>尚無班級</option>"}</select>
@@ -188,7 +188,7 @@ async function viewClass() {
   const el = $("#tm"), c = cls();
   const set = c?.settings || {};
   const sel = (k, opts) => `<span class="seg">${opts.map(([v, t]) => `<button aria-pressed="${set[k] === v}" data-a="cset" data-k="${k}" data-v='${JSON.stringify(v)}'>${t}</button>`).join("")}</span>`;
-  el.innerHTML = `<section class="card" style="display:grid;gap:10px"><h2>建立班級</h2><div class="row"><label class="field">班級名稱<input id="cname" placeholder="例：商三甲 多元選修"></label><button class="btn" data-a="newClass">建立</button></div></section>
+  el.innerHTML = `<section class="card" style="display:grid;gap:10px"><h2>建立班級</h2><div class="row"><label class="field">班級名稱<input id="cname" placeholder="例：商三甲 彈性課程"></label><button class="btn" data-a="newClass">建立</button></div></section>
   ${c ? `<section class="card" style="display:grid;gap:12px"><h2>${esc(c.name)}　<span class="muted">學生登入代碼：</span><span class="num" style="font-size:28px;color:var(--seal)">${c.code}</span></h2>
     <div>每回合倒數　${sel("timer", [[0, "不倒數"], [180, "3 分"], [240, "4 分"], [300, "5 分"]])}</div>
     <div>遊戲中顯示年份　${sel("showYears", [[false, "隱藏（建議）"], [true, "顯示"]])}</div>
@@ -278,7 +278,7 @@ document.addEventListener("click", async (e) => {
       case "print": {
         const c = cls();
         const w = window.open("", "_blank");
-        w.document.write(`<!doctype html><meta charset="utf-8"><title>初始碼小卡</title><style>body{font-family:sans-serif}div{display:inline-block;width:30%;border:1px dashed #999;margin:4px;padding:8px;font-size:14px}b{font-size:22px}</style>${T.students.filter((x) => !x.has_pin).map((x) => `<div>長穗投資教室<br>班級代碼 <b>${c.code}</b><br>座號 <b>${x.seat}</b>　初始碼 <b>${x.init_code}</b></div>`).join("")}`);
+        w.document.write(`<!doctype html><meta charset="utf-8"><title>初始碼小卡</title><style>body{font-family:sans-serif}div{display:inline-block;width:30%;border:1px dashed #999;margin:4px;padding:8px;font-size:14px}b{font-size:22px}</style>${T.students.filter((x) => !x.has_pin).map((x) => `<div>花商投資教室<br>班級代碼 <b>${c.code}</b><br>座號 <b>${x.seat}</b>　初始碼 <b>${x.init_code}</b></div>`).join("")}`);
         w.document.close(); w.print(); return;
       }
       case "newSession": { const s = await api("t_createSession", { classId: T.classId, code: $("#newCode").value }); T.ov = await api("t_overview"); T.sessionId = s.id; store.set("sessionId", s.id); T.sess = null; return render(); }
@@ -293,7 +293,7 @@ document.addEventListener("click", async (e) => {
         await loadSession(); return drawControl();
       }
       case "proj": T.proj = !T.proj; if (!T.proj) $("#proj")?.remove(); else { try { await document.documentElement.requestFullscreen?.(); } catch {} } return drawControl();
-      case "export": { const r = await api("t_export", { sessionId: T.sessionId }); return downloadCSV(`長穗_${r.title}_${new Date().toISOString().slice(0, 10)}.csv`, r.rows); }
+      case "export": { const r = await api("t_export", { sessionId: T.sessionId }); return downloadCSV(`花商_${r.title}_${new Date().toISOString().slice(0, 10)}.csv`, r.rows); }
       case "delSession": {
         if (T.ask !== "del") { T.ask = "del"; return drawControl(); }
         T.ask = ""; await api("t_deleteSession", { sessionId: T.sessionId }); T.sessionId = null; store.del("sessionId"); T.ov = await api("t_overview"); return render();

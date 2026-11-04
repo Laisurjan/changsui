@@ -1,4 +1,4 @@
-// 長穗投資教室 2.0 學生端：時代導入 → 8 回合交易 → 翻牌 → 開榜 → 覆盤
+// 花商投資教室 2.0 學生端：時代導入 → 8 回合交易 → 翻牌 → 開榜 → 覆盤
 // 連線模式（config.js 有 Supabase 設定）：全班同步，老師收盤；資料由伺服器每回合只給「到今天為止」的部分。
 // 單機模式（沒有設定）：讀本機 game/packs/，供老師備課與開發測試。
 import * as E from "./engine.js";
@@ -112,7 +112,7 @@ function viewHome() {
   app.innerHTML = `<main class="wrap home">
   <div class="hero">${suiSVG("happy", 120)}
     <div style="display:grid;gap:10px">
-      <div style="display:flex;gap:12px;align-items:center"><span class="seal-mark">穗</span><h1>長穗投資教室</h1></div>
+      <div style="display:flex;gap:12px;align-items:center"><span class="seal-mark">商</span><h1>花商投資教室</h1></div>
       <div class="bubble"><b>溫穗・時光機引導員</b><p>每一個劇本，都是一段真的發生過的歷史。你只會知道當時的人知道的事，結局要走完才揭曉。</p></div>
     </div>
   </div>
@@ -143,7 +143,7 @@ function viewHome() {
 function viewLogin(msg = "") {
   const last = store.get("lastLogin") || {};
   app.innerHTML = `<main class="wrap home" style="max-width:560px">
-  <div class="hero">${suiSVG("happy", 104)}<div style="display:grid;gap:10px"><div style="display:flex;gap:12px;align-items:center"><span class="seal-mark">穗</span><h1>長穗投資教室</h1></div>
+  <div class="hero">${suiSVG("happy", 104)}<div style="display:grid;gap:10px"><div style="display:flex;gap:12px;align-items:center"><span class="seal-mark">商</span><h1>花商投資教室</h1></div>
     <div class="bubble"><b>溫穗</b><p>先登入，時光機才知道要載誰。</p></div></div></div>
   <form class="card" id="loginf" style="display:grid;gap:12px">
     <label>班級代碼<input name="cls" autocomplete="off" value="${esc(last.cls || "")}" style="display:block;width:100%;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:9px 10px;text-transform:uppercase"></label>
@@ -191,7 +191,7 @@ function viewLobby() {
     <div class="yr"><span style="font-size:${s.range ? 40 : 30}px">${esc(s.range || (s.fog === "blind" ? "？？？？" : "未知的年代"))}</span><small>${esc(s.title || "時光機已就位")}</small></div>
     <div class="body"><div class="who">身分：${esc(s.who)}</div><div>${s.status === "running" ? "點這裡進入" : "翻牌、開榜與覆盤"}</div></div></button>`;
   app.innerHTML = `<main class="wrap home">
-  <div class="hero">${suiSVG("happy", 100)}<div style="display:grid;gap:10px"><div style="display:flex;gap:12px;align-items:center"><span class="seal-mark">穗</span><h1>長穗投資教室</h1></div>
+  <div class="hero">${suiSVG("happy", 100)}<div style="display:grid;gap:10px"><div style="display:flex;gap:12px;align-items:center"><span class="seal-mark">商</span><h1>花商投資教室</h1></div>
     <div class="bubble"><b>溫穗</b><p>${running.length ? "老師已經打開時光機了，點進去就能出發。" : "現在沒有進行中的劇本，可以回顧之前的覆盤。"}</p></div></div></div>
   <section class="card profile">
     ${avatar(pr.av, 56)}
@@ -417,7 +417,7 @@ function viewPlay() {
   const roundPnl = st.i === 0 ? 0 : (m.value / prev - 1) * 100;
   const lbl = p.rounds[st.i].label;
   app.innerHTML = `<div class="topbar"><div class="wrap">
-    <div class="era"><span class="seal-mark" style="width:32px;height:32px;font-size:19px">穗</span><b>${esc(dlabel(gi()))}</b><span class="muted">${esc(blind() ? p.blind_label : hy() ? packRange(p) : p.title)}・${esc(my(lbl))}</span></div>
+    <div class="era"><span class="seal-mark" style="width:32px;height:32px;font-size:19px">商</span><b>${esc(dlabel(gi()))}</b><span class="muted">${esc(blind() ? p.blind_label : hy() ? packRange(p) : p.title)}・${esc(my(lbl))}</span></div>
     <div class="pips" aria-label="回合進度">${Array.from({ length: 9 }, (_, k) => `<span class="pip ${k < st.i ? "done" : k === st.i ? "now" : ""}"></span>`).join("")}</div>
     <div class="kpis">
       ${S.deadline || S.online ? `<span class="timer ${S.deadline ? "" : "hide"}" id="timer">--:--</span>` : ""}

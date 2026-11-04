@@ -1,5 +1,5 @@
 // @ts-nocheck
-// 長穗投資教室 2.0 API：學生與老師的所有讀寫都經過這裡。資料表對前端全關，這支函式用 service role 存取。
+// 花商投資教室 2.0 API：學生與老師的所有讀寫都經過這裡。資料表對前端全關，這支函式用 service role 存取。
 // 學生以「班級代碼＋座號＋PIN」登入取得 token；老師以 Supabase Auth 登入，email 須在 teachers 表。
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import * as E from "../_shared/engine.js";
