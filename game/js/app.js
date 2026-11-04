@@ -23,7 +23,7 @@ const ONLINE = !!CONFIG.SUPABASE_URL;
 async function api(action, body = {}) {
   let r;
   try {
-    r = await fetch(`${CONFIG.SUPABASE_URL}/functions/v1/api`, { method: "POST", headers: { "Content-Type": "application/json", apikey: CONFIG.ANON_KEY }, body: JSON.stringify({ action, token: store.get("token"), ...body }) });
+    r = await fetch(`${CONFIG.SUPABASE_URL}/functions/v1/api`, { method: "POST", headers: { "Content-Type": "application/json", apikey: CONFIG.ANON_KEY, Authorization: `Bearer ${CONFIG.ANON_KEY}` }, body: JSON.stringify({ action, token: store.get("token"), ...body }) });
   } catch { throw Object.assign(new Error("連不上伺服器，請檢查網路"), { status: 0 }); }
   const j = await r.json().catch(() => ({ error: "伺服器回應異常" }));
   if (!r.ok || j.error) throw Object.assign(new Error(j.error || "發生錯誤"), { status: r.status });
