@@ -307,5 +307,12 @@ export function badges(pack, st, npcResults = []) {
   return got;
 }
 
+// 老師頒發的徽章（需要讀理由與反思才能判斷，系統只列候選）
+export const TEACHER_BADGES = {
+  detective: { name: "偵探", desc: "在某檔商品出事前就減碼，理由提到負債、估值或「看不懂」" },
+  consistent: { name: "言行一致", desc: "反思寫的策略，和實際操作一致" },
+  bestreason: { name: "最佳理由", desc: "老師或全班票選的最佳理由" },
+};
+
 // 學期積分（F1 式）
 export const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];

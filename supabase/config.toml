@@ -1,0 +1,5 @@
+project_id = "changsui"
+
+[functions.api]
+# 學生用自訂 token 登入（不是 Supabase Auth），所以閘道不驗 JWT；老師的 JWT 由函式自己驗證
+verify_jwt = false

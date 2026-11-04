@@ -1,5 +1,8 @@
-// 長穗投資教室 2.0 介面（單機版）：劇本選擇 → 時代導入 → 8 回合交易 → 翻牌 → 開榜 → 覆盤
+// 長穗投資教室 2.0 學生端：時代導入 → 8 回合交易 → 翻牌 → 開榜 → 覆盤
+// 連線模式（config.js 有 Supabase 設定）：全班同步，老師收盤；資料由伺服器每回合只給「到今天為止」的部分。
+// 單機模式（沒有設定）：讀本機 game/packs/，供老師備課與開發測試。
 import * as E from "./engine.js";
+import { CONFIG } from "./config.js";
 import { avatar, suiSVG, AFEI, AVCLIP, SKIN, HAIRC, BGS, SHIRT, HAIRS, ACCS } from "./art.js";
 import { lineChart, spark } from "./chart.js";
 
@@ -16,6 +19,21 @@ const store = {
 };
 
 const rnd = (n) => Math.floor(Math.random() * n);
+const ONLINE = !!CONFIG.SUPABASE_URL;
+async function api(action, body = {}) {
+  let r;
+  try {
+    r = await fetch(`${CONFIG.SUPABASE_URL}/functions/v1/api`, { method: "POST", headers: { "Content-Type": "application/json", apikey: CONFIG.ANON_KEY }, body: JSON.stringify({ action, token: store.get("token"), ...body }) });
+  } catch { throw Object.assign(new Error("連不上伺服器，請檢查網路"), { status: 0 }); }
+  const j = await r.json().catch(() => ({ error: "伺服器回應異常" }));
+  if (!r.ok || j.error) throw Object.assign(new Error(j.error || "發生錯誤"), { status: r.status });
+  return j;
+}
+async function pollSession(id) {
+  const r = await fetch(`${CONFIG.SUPABASE_URL}/rest/v1/sessions_public?id=eq.${encodeURIComponent(id)}&select=*`, { headers: { apikey: CONFIG.ANON_KEY, Authorization: `Bearer ${CONFIG.ANON_KEY}` }, cache: "no-store" });
+  if (!r.ok) throw new Error("poll");
+  return (await r.json())[0];
+}
 const S = {
   view: "home",
   index: [],
@@ -24,7 +42,10 @@ const S = {
   pack: null, game: null, npcs: [], basket: [], sel: null, tab: "news", side: "buy", qty: "",
   m: "main", deadline: 0, report: null, flipped: new Set(), rankShown: 0, rankBy: "steady", yearShown: false,
   toast: null, extraShown: {}, reasonDraft: "", reasonTag: "",
+  online: null, // {id, round, status, deadline, extra_at, submitted}
+  me: null, lobby: null, ranking: null, badgesOnline: [], reflection: "", deep: null, fullPack: null, loginNeedPin: false,
 };
+let pollId = 0;
 let timerId = 0, toastId = 0, extraId = 0;
 
 // ---------- 格式 ----------
@@ -35,7 +56,7 @@ const pct = (v, d = 2) => (v == null || !isFinite(v) ? "—" : `${v > 0 ? "+" : 
 const dir = (v) => (v > 1e-9 ? "up" : v < -1e-9 ? "down" : "flat");
 const blind = () => S.pack.fog === "blind";
 // 遊戲進行中隱藏年份（防止學生拿年份去查答案）：全盲一律隱藏；半盲預設隱藏，老師可在課堂設定改顯示；明牌不隱藏
-const hy = () => blind() || (S.pack.fog === "half" && !S.settings.showYears && !S.yearShown);
+const hy = () => (S.pack.partial ? S.pack.hidden_years && !S.yearShown : blind() || (S.pack.fog === "half" && !S.settings.showYears && !S.yearShown));
 function yearRange(code, y0, y1) {
   const opts = [];
   for (let lo = Math.ceil((y1 - 20) / 5) * 5; lo <= y0; lo += 5) if (lo + 20 <= new Date().getFullYear()) opts.push(lo);
@@ -43,7 +64,7 @@ function yearRange(code, y0, y1) {
   const lo = opts.length ? opts[h % opts.length] : y0;
   return `${lo}–${lo + 20} 年間`;
 }
-const packRange = (p) => yearRange(p.code, new Date(p.dates[p.start]).getFullYear(), new Date(p.dates[p.start + 8]).getFullYear());
+const packRange = (p) => p.year_range || yearRange(p.code, new Date(p.dates[p.start]).getFullYear(), new Date(p.dates[p.start + 8]).getFullYear());
 // 月日（不含年）：「2007-07-17」→「7 月 17 日」、「2007-06」→「6 月」
 const md = (d) => { const m = String(d || "").match(/^\d{4}-(\d{2})(?:-(\d{2}))?/); return m ? `${+m[1]} 月${m[2] ? ` ${+m[2]} 日` : ""}` : ""; };
 // 把文字裡的西元年遮成「某年」，例如「1987 年 1 月」→「某年 1 月」、「1920–21 年」→「某些年」
@@ -117,6 +138,128 @@ function viewHome() {
 </main>`;
   $("#nick").addEventListener("input", (e) => { S.profile.nick = e.target.value.slice(0, 8); store.set("profile", S.profile); });
 }
+
+// ---------- 連線模式：登入 ----------
+function viewLogin(msg = "") {
+  const last = store.get("lastLogin") || {};
+  app.innerHTML = `<main class="wrap home" style="max-width:560px">
+  <div class="hero">${suiSVG("happy", 104)}<div style="display:grid;gap:10px"><div style="display:flex;gap:12px;align-items:center"><span class="seal-mark">穗</span><h1>長穗投資教室</h1></div>
+    <div class="bubble"><b>溫穗</b><p>先登入，時光機才知道要載誰。</p></div></div></div>
+  <form class="card" id="loginf" style="display:grid;gap:12px">
+    <label>班級代碼<input name="cls" autocomplete="off" value="${esc(last.cls || "")}" style="display:block;width:100%;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:9px 10px;text-transform:uppercase"></label>
+    <label>座號<input name="seat" inputmode="numeric" autocomplete="off" value="${esc(last.seat || "")}" style="display:block;width:100%;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:9px 10px"></label>
+    <label>${S.loginNeedPin ? "老師給的初始碼" : "PIN（第一次登入請輸入老師給的初始碼）"}<input name="secret" type="password" inputmode="numeric" autocomplete="off" style="display:block;width:100%;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:9px 10px"></label>
+    ${S.loginNeedPin ? `<label>設定你自己的 PIN（4 到 6 位數字）<input name="pin1" type="password" inputmode="numeric" autocomplete="off" style="display:block;width:100%;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:9px 10px"></label>
+    <label>再輸入一次<input name="pin2" type="password" inputmode="numeric" autocomplete="off" style="display:block;width:100%;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:9px 10px"></label>` : ""}
+    ${msg ? `<p class="errs">${esc(msg)}</p>` : ""}
+    <button class="btn seal" type="submit">登入</button>
+  </form>
+  <p class="foot">PIN 只有你自己知道，忘記了請找老師重設。士鈞老師設計</p></main>`;
+  $("#loginf").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target), cls = f.get("cls").trim().toUpperCase(), seat = f.get("seat").trim();
+    if (S.loginNeedPin && f.get("pin1") !== f.get("pin2")) return viewLogin("兩次輸入的 PIN 不一樣");
+    try {
+      const r = await api("login", { classCode: cls, seat, secret: f.get("secret"), newPin: S.loginNeedPin ? f.get("pin1") : undefined });
+      store.set("token", r.token); store.set("lastLogin", { cls, seat }); S.loginNeedPin = false;
+      await openLobby();
+    } catch (err) {
+      if (err.status === 428) { S.loginNeedPin = true; return viewLogin("第一次登入：請設定你自己的 PIN"); }
+      viewLogin(err.message);
+    }
+  });
+}
+
+async function openLobby() {
+  stopPoll(); clearInterval(timerId);
+  try {
+    const r = await api("me");
+    S.me = r.me; S.lobby = r;
+    S.profile = { nick: r.me.nickname || "", av: r.me.avatar || S.profile.av };
+    S.view = "lobby"; render();
+  } catch (e) {
+    if (e.status === 401) { store.del("token"); S.view = "login"; return render(); }
+    app.innerHTML = `<main class="wrap home"><p class="card errs">${esc(e.message)}</p><button class="btn" data-act="home">重新整理</button></main>`;
+  }
+}
+
+function viewLobby() {
+  const L = S.lobby, pr = S.profile;
+  const running = L.sessions.filter((s) => s.status === "running"), done = L.sessions.filter((s) => s.status !== "running");
+  const card = (s) => `<button class="scen" data-act="enter" data-id="${s.id}" style="--sc:${s.status === "running" ? "#c23d2b" : "#24407a"}">
+    <span class="st ${s.status === "running" ? "" : "done"}">${s.status === "running" ? `進行中・第 ${s.round + 1} 回合` : s.result ? `第 ${s.result.rank} 名・穩健分 ${s.result.steady.toFixed(1)}` : "已結束"}</span>
+    <div class="yr"><span style="font-size:${s.range ? 40 : 30}px">${esc(s.range || (s.fog === "blind" ? "？？？？" : "未知的年代"))}</span><small>${esc(s.title || "時光機已就位")}</small></div>
+    <div class="body"><div class="who">身分：${esc(s.who)}</div><div>${s.status === "running" ? "點這裡進入" : "翻牌、開榜與覆盤"}</div></div></button>`;
+  app.innerHTML = `<main class="wrap home">
+  <div class="hero">${suiSVG("happy", 100)}<div style="display:grid;gap:10px"><div style="display:flex;gap:12px;align-items:center"><span class="seal-mark">穗</span><h1>長穗投資教室</h1></div>
+    <div class="bubble"><b>溫穗</b><p>${running.length ? "老師已經打開時光機了，點進去就能出發。" : "現在沒有進行中的劇本，可以回顧之前的覆盤。"}</p></div></div></div>
+  <section class="card profile">
+    ${avatar(pr.av, 56)}
+    <span><b>${esc(L.cls.name)}・${L.me.seat} 號</b></span>
+    <label>暱稱 <input id="nick" maxlength="8" value="${esc(pr.nick)}" placeholder="最多 8 字"></label>
+    <button class="btn ghost sm" data-act="avedit">換造型</button>
+    <span style="margin-left:auto"><button class="btn ghost sm" data-act="logout">登出</button></span>
+    <div id="avbox" class="hide" style="width:100%"></div>
+  </section>
+  ${running.length ? `<h2>進行中</h2><div class="scen-grid">${running.map(card).join("")}</div>` : ""}
+  <h2>已完成的劇本</h2>
+  ${done.length ? `<div class="scen-grid">${done.map(card).join("")}</div>` : `<p class="muted">還沒有完成的劇本。</p>`}
+  <p class="foot">價格、新聞與公司資料皆取自真實歷史並附出處，商品名稱在劇本結束前經過改寫。漲跌顏色依台灣慣例，紅漲綠跌。本遊戲不使用真實金錢。士鈞老師設計</p></main>`;
+  let tm = 0;
+  $("#nick").addEventListener("input", (e) => { S.profile.nick = e.target.value.slice(0, 8); clearTimeout(tm); tm = setTimeout(saveProfile, 600); });
+}
+const saveProfile = () => (ONLINE ? api("profile", { nickname: S.profile.nick, avatar: S.profile.av }).catch(() => {}) : store.set("profile", S.profile));
+
+// 進入場次：進行中就從伺服器拿「到今天為止」的資料；揭曉後拿完整資料
+async function enterSession(id, quiet = false) {
+  const r = await api("state", { sessionId: id });
+  const ses = r.session;
+  S.settings = { ...S.settings, ...ses.settings };
+  S.online = { id, round: ses.round, status: ses.status, deadline: ses.deadline, extra_at: ses.extra_at };
+  S.mode = "live"; S.pack = r.pack; S.game = r.state; S.report = r.report;
+  S.sel = S.sel && E.product(S.pack, S.sel) ? S.sel : S.pack.products[0].id;
+  if (ses.status === "running") {
+    S.npcs = [];
+    const ob = store.get(`ob.${id}.${ses.round}`) || {};
+    S.basket = ob.basket || []; S.reasonTag = ob.tag || ""; S.reasonDraft = ob.reason || "";
+    if (!quiet) { S.view = ses.round === 0 && !S.game.submits.length && !store.get("intro." + id) ? "intro" : "play"; S.tab = "news"; S.yearShown = false; }
+    startPoll();
+  } else {
+    stopPoll();
+    S.fullPack = r.pack; S.ranking = r.ranking; S.badgesOnline = r.badges || []; S.reflection = r.reflection || ""; S.deep = r.deep;
+    S.npcs = S.pack.npcs.map((n) => E.simulateNPC(S.pack, n));
+    if (!quiet) { S.flipped = new Set(); S.rankShown = 0; S.yearShown = false; S.view = store.get("seen." + id) ? "debrief" : "reveal"; if (S.view === "debrief") S.yearShown = true; }
+  }
+  return r;
+}
+
+function startPoll() {
+  stopPoll();
+  pollId = setInterval(async () => {
+    if (!S.online || S.mode !== "live") return;
+    let row;
+    try { row = await pollSession(S.online.id); } catch { return; }
+    if (!row) return;
+    if (row.round !== S.online.round || row.status !== S.online.status) {
+      const r0 = S.online.round;
+      stopPoll();
+      const r = await enterSession(S.online.id, true).catch(() => null);
+      if (!r) return startPoll();
+      if (S.settings.sound) bell();
+      const sub = r.state.submits.find((x) => x.i === r0);
+      // 揭曉後的資料包是完整的，可以直接顯示收盤結果
+      showSettle(r0, r.report, !!sub?.auto);
+      return;
+    }
+    if (row.deadline !== S.online.deadline) { S.online.deadline = row.deadline; beginRound(); }
+    if (row.extra_at && row.extra_at !== S.online.extra_at) {
+      S.online.extra_at = row.extra_at;
+      const ex = S.pack.rounds[S.game.i]?.extra;
+      if (ex) { S.extraShown[S.game.i] = true; showToast(`<b>號外</b>${esc(my(ex.t))}`); if (S.view === "play" && S.tab === "news") renderMain(); }
+    }
+  }, 3000);
+}
+function stopPoll() { clearInterval(pollId); pollId = 0; }
 
 // 首頁卡片：完成前不透露年份與標題（明牌劇本除外）
 const hideCard = (s, rec) => !rec && (s.fog === "blind" || (s.fog === "half" && !S.settings.showYears));
@@ -201,7 +344,7 @@ function viewIntro() {
 
 function startPlay(code, run) {
   return (async () => {
-    S.pack = await loadPack(code);
+    S.pack = S.online ? S.fullPack : await loadPack(code);
     if (run) {
       S.game = run.game; S.basket = run.basket || []; S.mode = run.game.mode; S.reasonDraft = run.reason || ""; S.reasonTag = run.tag || "";
     } else {
@@ -215,11 +358,21 @@ function startPlay(code, run) {
     render();
   })();
 }
-const saveRun = () => { if (S.game && !S.game.done) store.set((S.game.mode === "sandbox" ? "sand." : "run.") + S.pack.code, { game: S.game, basket: S.basket, reason: S.reasonDraft, tag: S.reasonTag }); };
+const saveRun = () => {
+  if (S.online && S.mode === "live") return store.set(`ob.${S.online.id}.${S.online.round}`, { basket: S.basket, tag: S.reasonTag, reason: S.reasonDraft });
+  if (S.game && !S.game.done) store.set((S.game.mode === "sandbox" ? "sand." : "run.") + S.pack.code, { game: S.game, basket: S.basket, reason: S.reasonDraft, tag: S.reasonTag });
+};
 
 function beginRound() {
   clearInterval(timerId); clearTimeout(extraId);
   if (S.view !== "play") return;
+  if (S.online) {
+    S.deadline = S.online.deadline ? new Date(S.online.deadline).getTime() : 0;
+    if (S.deadline) timerId = setInterval(tick, 500);
+    const el = $("#timer"); if (el) el.classList.toggle("hide", !S.deadline);
+    if (S.online.extra_at && S.pack.rounds[S.game.i]?.extra) S.extraShown[S.game.i] = true;
+    return;
+  }
   if (S.settings.timer > 0) {
     S.deadline = Date.now() + S.settings.timer * 1000;
     timerId = setInterval(tick, 500);
@@ -231,7 +384,11 @@ function tick() {
   const el = $("#timer");
   const left = Math.max(0, Math.ceil((S.deadline - Date.now()) / 1000));
   if (el) { el.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`; el.classList.toggle("hurry", left <= 30); }
-  if (left <= 0) { clearInterval(timerId); doSubmit(true); }
+  if (left <= 0) {
+    clearInterval(timerId);
+    if (S.online) { if (!submittedNow()) showToast("<b>時間到</b>本回合沒有送出的人，視為觀望。等老師收盤。"); updateSubmit(); }
+    else doSubmit(true);
+  }
 }
 function showToast(html) {
   clearTimeout(toastId);
@@ -263,7 +420,7 @@ function viewPlay() {
     <div class="era"><span class="seal-mark" style="width:32px;height:32px;font-size:19px">穗</span><b>${esc(dlabel(gi()))}</b><span class="muted">${esc(blind() ? p.blind_label : hy() ? packRange(p) : p.title)}・${esc(my(lbl))}</span></div>
     <div class="pips" aria-label="回合進度">${Array.from({ length: 9 }, (_, k) => `<span class="pip ${k < st.i ? "done" : k === st.i ? "now" : ""}"></span>`).join("")}</div>
     <div class="kpis">
-      ${S.deadline ? `<span class="timer" id="timer">--:--</span>` : ""}
+      ${S.deadline || S.online ? `<span class="timer ${S.deadline ? "" : "hide"}" id="timer">--:--</span>` : ""}
       <div class="kpi"><span>總資產</span><b>${money(m.value)}</b></div>
       <div class="kpi"><span>上回合</span><b class="${dir(roundPnl)}">${st.i ? pct(roundPnl) : "—"}</b></div>
       <div class="kpi"><span>累積</span><b class="${dir(m.cum)}">${pct(m.cum)}</b></div>
@@ -347,7 +504,7 @@ function renderMain() {
       <span style="margin-left:auto;text-align:right"><span class="px">${dead ? "下市" : fmtPx(px)}</span> <span class="${dir(ch)} num">${dead ? "" : pct(ch)}</span><br><span class="muted small">當地貨幣報價（${esc(cur().name)}）</span></span></div><p class="desc">${esc(my(x.desc))}</p>`;
     if (S.tab === "chart") {
       const pts = p.dates.slice(0, gi() + 1).map((d, k) => ({ t: new Date(d), y: x.px[k] == null ? null : x.px[k] * (x.currency === cur().code ? 1 : p.fx[x.currency][k]) }));
-      const chart = lineChart({ series: [{ name: x.alias, color: "var(--brand)", pts }], x0: new Date(p.dates[0]), x1: new Date(p.dates[p.dates.length - 1]), fogFrom: new Date(p.dates[gi()]), hideDates: hy(), marks: [{ t: new Date(p.dates[p.start]), label: "開局" }] });
+      const chart = lineChart({ series: [{ name: x.alias, color: "var(--brand)", pts }], x0: new Date(p.dates[0]), x1: p.partial ? new Date(+new Date(p.dates[p.start]) + p.span_months * 30.44 * 86400000) : new Date(p.dates[p.dates.length - 1]), fogFrom: new Date(p.dates[gi()]), hideDates: hy(), marks: [{ t: new Date(p.dates[p.start]), label: "開局" }] });
       body = head + chart;
     } else {
       if (g().viewed[x.id] == null) { g().viewed[x.id] = g().i; saveRun(); }
@@ -438,16 +595,33 @@ function renderHoldings() {
   }).join("")}</tbody></table>` : `<p class="muted small">目前全部是現金。</p>`}`;
 }
 
+const submittedNow = () => !!S.online && S.game.submits.some((x) => x.i === S.game.i);
 function updateSubmit() {
   const b = $("#submit"); if (!b) return;
+  if (S.online) {
+    if (submittedNow()) { b.disabled = true; b.textContent = "已送出，等待老師收盤"; const rc = $("#rcount"); if (rc) rc.innerHTML = `<span class="stamp" style="font-size:18px">已鎖定</span>`; return; }
+    if (S.deadline && Date.now() > S.deadline) { b.disabled = true; b.textContent = "時間到，等待收盤"; return; }
+  }
   const pv = E.preview(S.pack, g(), S.basket, { trapAnswers: g().trapAnswers, cryptoCap: S.settings.cryptoCap });
   const rc = $("#rcount"); if (rc) rc.textContent = S.reasonTag ? `理由：${S.reasonTag}` : "請先選一個理由";
   b.disabled = !pv.ok || !S.reasonTag;
-  b.textContent = S.basket.length ? "送出委託・收盤" : "本回合觀望・收盤";
+  b.textContent = S.online ? (S.basket.length ? "送出委託" : "本回合觀望・送出") : S.basket.length ? "送出委託・收盤" : "本回合觀望・收盤";
 }
 
 // ---------- 送出與收盤 ----------
+async function doSubmitOnline() {
+  const b = $("#submit"); if (b) { b.disabled = true; b.textContent = "送出中…"; }
+  try {
+    const r = await api("submit", { sessionId: S.online.id, orders: S.basket, reason: [S.reasonTag, S.reasonDraft.trim()].filter(Boolean).join("："), judgments: g().judgments, viewed: g().viewed, trapAnswers: g().trapAnswers });
+    S.game = r.state; S.basket = []; S.qty = "";
+    store.del(`ob.${S.online.id}.${S.online.round}`);
+    renderQuotes(); renderBasket(); renderHoldings(); renderMain(); updateSubmit();
+    showToast("<b>已送出</b>委託已鎖定，等老師收盤就會揭曉結果。");
+  } catch (e) { showToast(`<b>無法送出</b>${esc(e.message)}`); updateSubmit(); }
+}
+
 function doSubmit(auto = false) {
+  if (S.online) return doSubmitOnline();
   clearInterval(timerId); clearTimeout(extraId);
   let st;
   try {
@@ -493,6 +667,7 @@ function showSettle(r0, rep, auto) {
 }
 
 function finishRun() {
+  if (S.online && S.mode === "live") return;
   const p = S.pack, st = g(), m = E.metrics(p, st);
   if (st.mode === "sandbox") { store.del("sand." + p.code); return; }
   store.del("run." + p.code);
@@ -523,6 +698,11 @@ function viewReveal() {
 const NPCAV = { dca: { skin: 0, hair: 4, hc: 0, acc: 1, bg: 2, shirt: 0 }, allin: { skin: 1, hair: 0, hc: 3, acc: 2, bg: 1, shirt: 2 }, cash: { skin: 3, hair: 2, hc: 4, acc: 1, bg: 3, shirt: 3 }, scam: { skin: 2, hair: 1, hc: 1, acc: 0, bg: 5, shirt: 1 } };
 function rankRows() {
   const p = S.pack;
+  if (S.online && S.mode === "live" && S.ranking) {
+    const rows = S.ranking.rows.map((r) => ({ me: r.id === S.me?.id, name: r.name, av: r.npc ? NPCAV[r.type] || NPCAV.dca : r.avatar || NPCAV.dca, desc: r.npc ? r.desc : r.id === S.me?.id ? "你" : "同學", value: r.value, cum: r.cum, mdd: r.mdd, steady: r.steady, npc: r.npc }));
+    rows.sort((a, b) => b[S.rankBy] - a[S.rankBy]);
+    return rows;
+  }
   const me = { me: true, name: S.profile.nick || "我", av: S.profile.av, desc: S.mode === "sandbox" ? "平行時空的你" : "你", ...E.metrics(p, g()) };
   const rows = [me, ...S.npcs.map((r) => ({ name: r.npc.name, av: NPCAV[r.npc.type], desc: r.npc.desc, value: r.value, cum: r.cum, mdd: r.mdd, steady: r.steady }))];
   rows.sort((a, b) => b[S.rankBy] - a[S.rankBy]);
@@ -531,24 +711,30 @@ function rankRows() {
 function viewRank() {
   const rows = rankRows(), n = rows.length, shown = S.rankShown;
   const all = shown >= n;
-  const myRank = rows.findIndex((r) => r.me) + 1;
-  const b = S.mode === "sandbox" ? E.badges(S.pack, g(), S.npcs) : store.get("rec." + S.pack.code)?.badges || [];
-  const rec = store.get("rec." + S.pack.code);
+  const myRank = rows.filter((r) => !r.npc).findIndex((r) => r.me) + 1;
+  const humans = rows.filter((r) => !r.npc).length;
+  const b = S.mode === "sandbox" ? E.badges(S.pack, g(), S.npcs) : S.online ? S.badgesOnline : store.get("rec." + S.pack.code)?.badges || [];
+  const rec = S.online ? { reflection: S.reflection } : store.get("rec." + S.pack.code);
+  if (S.online) store.set("seen." + S.online.id, 1);
   app.innerHTML = `<main class="wrap reveal">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h1>開榜</h1>
       <span class="seg"><button aria-pressed="${S.rankBy === "steady"}" data-act="rankby" data-v="steady">穩健分</button><button aria-pressed="${S.rankBy === "cum"}" data-act="rankby" data-v="cum">累積報酬</button></span></div>
-    <p class="muted">和你一起走過這段歷史的，還有四位「當年的人」。名次從最後一名開始揭曉。</p>
+    <p class="muted">${S.online && S.mode === "live" ? "全班同學和四位「當年的人」一起上榜（當年的人不占名次）。" : "和你一起走過這段歷史的，還有四位「當年的人」。"}名次從最後一名開始揭曉。</p>
     <div class="card scroll"><table class="rank"><thead><tr><th>名次</th><th>投資人</th><th>累積報酬</th><th>最大回撤</th><th>穩健分</th><th>終值</th></tr></thead><tbody>
-    ${rows.map((r, k) => { const vis = k >= n - shown; return `<tr class="${r.me ? "me" : ""} ${vis ? "show" : "hidden"}"><td class="pos">${vis ? k + 1 : "?"}</td><td><span class="person">${avatar(r.av, 36)}<span><b>${esc(r.name)}</b><br><span class="muted small">${esc(r.desc)}</span></span></span></td>
+    ${rows.map((r, k) => { const vis = k >= n - shown; const pos = rows.slice(0, k + 1).filter((x) => !x.npc).length; return `<tr class="${r.me ? "me" : ""} ${vis ? "show" : "hidden"}"><td class="pos">${vis ? (r.npc ? "－" : pos) : "?"}</td><td><span class="person">${avatar(r.av, 36)}<span><b>${esc(r.name)}</b><br><span class="muted small">${esc(r.desc)}</span></span></span></td>
       <td class="num ${dir(r.cum)}">${pct(r.cum, 1)}</td><td class="num down">${r.mdd.toFixed(1)}%</td><td class="num"><b>${r.steady.toFixed(1)}</b></td><td class="num">${money(r.value)}</td></tr>`; }).join("")}
     </tbody></table></div>
-    ${all ? `<section class="card" style="display:grid;gap:12px"><h2>你是第 ${myRank} 名（共 ${n} 位）</h2>
-      <h3>行為徽章</h3><div class="badges">${Object.entries(E.BADGES).map(([k, v]) => `<div class="badge ${b.includes(k) ? "" : "off"}"><span class="md">${b.includes(k) ? "★" : "・"}</span><span><b>${v.name}</b><br><span class="small muted">${v.desc}</span></span></div>`).join("")}</div>
+    ${all ? `<section class="card" style="display:grid;gap:12px"><h2>你是第 ${myRank} 名（共 ${humans} 位${S.online && S.mode === "live" ? "同學" : ""}）</h2>
+      <h3>行為徽章</h3><div class="badges">${Object.entries({ ...E.BADGES, ...(S.online ? E.TEACHER_BADGES : {}) }).map(([k, v]) => `<div class="badge ${b.includes(k) ? "" : "off"}"><span class="md">${b.includes(k) ? "★" : "・"}</span><span><b>${v.name}</b><br><span class="small muted">${v.desc}</span></span></div>`).join("")}</div>
       ${S.mode === "live" ? `<label><b>一句話快反思：</b>這個劇本裡，你最想對開局時的自己說什麼？<textarea id="refl" maxlength="300">${esc(rec?.reflection || "")}</textarea></label>` : ""}
       <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap"><button class="btn ghost" data-act="home">回首頁</button><button class="btn" data-act="todebrief">覆盤</button></div></section>`
       : `<div style="text-align:center"><button class="btn seal" data-act="nextrank">揭曉${shown === n - 1 ? "第一名" : "下一名"}</button></div>`}
   </main>`;
-  $("#refl")?.addEventListener("input", (e) => { const r = store.get("rec." + S.pack.code); if (r) { r.reflection = e.target.value; store.set("rec." + S.pack.code, r); } });
+  let rt = 0;
+  $("#refl")?.addEventListener("input", (e) => {
+    if (S.online) { S.reflection = e.target.value; clearTimeout(rt); rt = setTimeout(() => api("reflect", { sessionId: S.online.id, reflection: S.reflection }).catch(() => {}), 800); return; }
+    const r = store.get("rec." + S.pack.code); if (r) { r.reflection = e.target.value; store.set("rec." + S.pack.code, r); }
+  });
 }
 
 // ---------- 覆盤 ----------
@@ -568,12 +754,12 @@ function passbookTable(st) {
 
 // 覆盤週的完整理由寫作：挑一個回合，寫當時為什麼這樣做、現在怎麼看
 function deepWriting(p) {
-  const rec = store.get("rec." + p.code), d = rec.deep || { round: 0, text: "" };
+  const rec = S.online ? { deep: S.deep } : store.get("rec." + p.code), d = rec.deep || { round: 0, text: "" };
   return `<section class="card" style="display:grid;gap:10px"><h2>反思寫作</h2>
     <p>挑一個你最在意的回合，寫下：當時看到了什麼、為什麼那樣做、現在知道結局後，會不會改？（至少 100 字）</p>
     <label>回合 <select id="deepr" style="border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:6px 10px">${p.rounds.slice(0, 8).map((r, k) => `<option value="${k}" ${d.round === k ? "selected" : ""}>${esc(dlabel(p.start + k))}・${esc(r.label)}</option>`).join("")}</select></label>
     <textarea id="deept" maxlength="1000" style="min-height:140px">${esc(d.text)}</textarea>
-    <span class="muted small" id="deepn">${d.text.trim().length} 字（自動儲存在這台裝置）</span></section>`;
+    <span class="muted small" id="deepn">${d.text.trim().length} 字（${S.online ? "自動儲存，老師看得到" : "自動儲存在這台裝置"}）</span></section>`;
 }
 
 function viewDebrief() {
@@ -595,7 +781,7 @@ function viewDebrief() {
     </div>
     <section class="card"><h2>八回合新聞，揭曉類型　<span class="muted small">你的判讀 ${j.right}／${j.total}</span></h2>
       <ul class="news" style="margin-top:10px">${p.rounds.map((r, k) => r.news.map((n, jj) => { const c = st.judgments[`${k}-${jj}`]; return `<li><div class="src"><span class="tag ${n.type}">${n.type === "signal" ? "訊號" : n.type === "scam" ? "詐騙" : "雜訊"}</span><span>${esc(ym(n.date))}・${esc(n.src)}</span>${c ? `<span>你判：${c === "signal" ? "會影響市場" : "雜訊"}${(n.type === "signal") === (c === "signal") ? " ✔" : " ✘"}</span>` : ""}</div><div>${esc(n.t)}</div><div class="muted small">出處：${esc(n.cite)}</div></li>`; }).join("")).join("")}</ul></section>
-    ${S.mode === "live" && store.get("rec." + p.code) ? deepWriting(p) : ""}
+    ${S.mode === "live" && (S.online || store.get("rec." + p.code)) ? deepWriting(p) : ""}
     <section class="card"><h2>存摺明細</h2>${passbookTable(st)}</section>
     <section class="card"><h2>資料來源</h2><ul class="small" style="padding-left:1.2em">${(d.sources || []).map((s) => `<li>${esc(s)}</li>`).join("")}</ul></section>
   </main>`;
@@ -604,7 +790,16 @@ function viewDebrief() {
 function bindDeep() {
   const r = $("#deepr"), t = $("#deept");
   if (!r) return;
-  const save = () => { const rec = store.get("rec." + S.pack.code); if (!rec) return; rec.deep = { round: +r.value, text: t.value }; store.set("rec." + S.pack.code, rec); $("#deepn").textContent = `${t.value.trim().length} 字${t.value.trim().length < 100 ? "（至少 100 字）" : ""}（自動儲存在這台裝置）`; };
+  let dt = 0;
+  const save = () => {
+    const n = t.value.trim().length, note = `${n} 字${n < 100 ? "（至少 100 字）" : ""}`;
+    if (S.online) {
+      S.deep = { round: +r.value, text: t.value };
+      clearTimeout(dt); dt = setTimeout(() => api("reflect", { sessionId: S.online.id, deep: S.deep }).then(() => { $("#deepn").textContent = `${note}（已儲存，老師看得到）`; }).catch(() => { $("#deepn").textContent = `${note}（儲存失敗，請檢查網路）`; }), 800);
+      $("#deepn").textContent = `${note}（儲存中…）`; return;
+    }
+    const rec = store.get("rec." + S.pack.code); if (!rec) return; rec.deep = { round: +r.value, text: t.value }; store.set("rec." + S.pack.code, rec); $("#deepn").textContent = `${note}（自動儲存在這台裝置）`;
+  };
   r.addEventListener("change", save); t.addEventListener("input", save);
 }
 
@@ -612,7 +807,7 @@ function bindDeep() {
 function render() {
   closeModal();
   window.scrollTo(0, 0);
-  ({ home: viewHome, intro: viewIntro, play: viewPlay, reveal: viewReveal, rank: viewRank, debrief: viewDebrief })[S.view]();
+  ({ home: viewHome, login: viewLogin, lobby: viewLobby, intro: viewIntro, play: viewPlay, reveal: viewReveal, rank: viewRank, debrief: viewDebrief })[S.view]();
   if (S.view === "debrief") bindDeep();
 }
 
@@ -623,17 +818,22 @@ document.addEventListener("click", async (e) => {
   const a = t.dataset.act, v = t.dataset.v;
   switch (a) {
     case "pick": return pick(t.dataset.code);
-    case "home": clearInterval(timerId); S.view = "home"; await loadIndex(); return render();
-    case "go": return startPlay(S.pack.code, null);
+    case "home": clearInterval(timerId); stopPoll(); if (ONLINE) { S.mode = "live"; S.online = null; return openLobby(); } S.view = "home"; await loadIndex(); return render();
+    case "enter": try { await enterSession(t.dataset.id); render(); if (S.view === "play") beginRound(); } catch (err) { showToast(`<b>無法進入</b>${esc(err.message)}`); } return;
+    case "logout": store.del("token"); S.me = null; S.view = "login"; return render();
+    case "go":
+      if (S.online && S.mode === "live") { store.set("intro." + S.online.id, 1); S.view = "play"; render(); return beginRound(); }
+      return startPlay(S.pack.code, null);
     case "settings": return settingsModal();
     case "set": S.settings[t.dataset.k] = JSON.parse(v); store.set("settings", S.settings); return settingsModal();
     case "wipe1": $("#wipeask").innerHTML = `<button class="btn seal sm" data-act="wipe2">確定清除</button>`; return;
     case "wipe2": store.clearAll(); closeModal(); return render();
     case "close": closeModal(); if (S.view === "home") render(); return;
     case "avedit": { const b = $("#avbox"); b.classList.toggle("hide"); b.innerHTML = avEditor(); return; }
-    case "av": S.profile.av[t.dataset.k] = +v; store.set("profile", S.profile); render(); { const b = $("#avbox"); b.classList.remove("hide"); b.innerHTML = avEditor(); } return;
+    case "av": S.profile.av[t.dataset.k] = +v; saveProfile(); render(); { const b = $("#avbox"); b.classList.remove("hide"); b.innerHTML = avEditor(); } return;
     case "sandbox": {
-      closeModal(); S.mode = "sandbox";
+      closeModal(); S.mode = "sandbox"; stopPoll();
+      if (S.online) { const sand = store.get("sand." + S.fullPack.code); S.pack = S.fullPack; if (sand) return startPlay(null, sand); S.yearShown = true; S.view = "intro"; return render(); }
       const sand = store.get("sand." + t.dataset.code);
       if (sand) return startPlay(t.dataset.code, sand);
       S.pack = await loadPack(t.dataset.code); S.view = "intro"; return render();
@@ -642,7 +842,7 @@ document.addEventListener("click", async (e) => {
     case "sel": S.sel = t.dataset.id; S.qty = ""; S.side = "buy"; if (S.tab === "news" || S.tab === "dash") S.tab = "chart"; if (window.innerWidth < 768) { S.m = "main"; $(".desk").dataset.m = "main"; document.querySelectorAll(".mtabs button").forEach((b) => b.setAttribute("aria-selected", b.dataset.v === "main")); } renderQuotes(); renderMain(); return;
     case "tab": S.tab = v; return renderMain();
     case "mtab": S.m = v; $(".desk").dataset.m = v; document.querySelectorAll(".mtabs button").forEach((b) => b.setAttribute("aria-selected", b.dataset.v === v)); window.scrollTo(0, 0); return;
-    case "judge": g().judgments[`${g().i}-${t.dataset.j}`] = v; saveRun(); return renderMain();
+    case "judge": if (submittedNow()) return; g().judgments[`${g().i}-${t.dataset.j}`] = v; saveRun(); return renderMain();
     case "side": S.side = v; S.qty = ""; return renderMain();
     case "quick": {
       const x = E.product(S.pack, S.sel);
@@ -664,7 +864,7 @@ document.addEventListener("click", async (e) => {
     case "rmorder": S.basket = S.basket.filter((o) => !(o.id === t.dataset.id && o.side === t.dataset.side)); saveRun(); return renderBasket();
     case "tag": S.reasonTag = v; document.querySelectorAll("#tags button").forEach((x) => x.setAttribute("aria-pressed", x.dataset.v === v)); saveRun(); return updateSubmit();
     case "submit": return doSubmit(false);
-    case "continue": closeModal(); if (g().done) { S.view = "reveal"; return render(); } beginRound(); S.tab = "news"; return render();
+    case "continue": closeModal(); if (g().done) { S.view = "reveal"; S.flipped = new Set(); S.rankShown = 0; S.yearShown = false; return render(); } S.tab = "news"; S.view = "play"; render(); beginRound(); return;
     case "passbook": return modal(`<h2>存摺明細</h2>${passbookTable(g())}<div style="text-align:right"><button class="btn" data-act="closem">關閉</button></div>`);
     case "closem": return closeModal();
     case "flip": S.flipped.add(t.dataset.id); t.classList.add("on"); { const b = $('[data-act="torank"]'); if (b) b.disabled = S.flipped.size < S.pack.products.length; } return;
@@ -673,11 +873,15 @@ document.addEventListener("click", async (e) => {
     case "torank": S.yearShown = true; S.view = "rank"; S.rankShown = 0; return render();
     case "nextrank": S.rankShown++; return viewRank();
     case "rankby": S.rankBy = v; return viewRank();
-    case "todebrief": S.view = "debrief"; return render();
+    case "todebrief": if (S.online) store.set("seen." + S.online.id, 1); S.view = "debrief"; return render();
   }
 });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#overlay") && !$('[data-act="continue"]')) closeModal(); });
 
 document.body.insertAdjacentHTML("afterbegin", AVCLIP);
-await loadIndex();
-render();
+if (ONLINE) {
+  if (store.get("token")) await openLobby(); else { S.view = "login"; render(); }
+} else {
+  await loadIndex();
+  render();
+}
