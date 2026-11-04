@@ -1,0 +1,662 @@
+// 長穗投資教室 2.0 介面（單機版）：劇本選擇 → 時代導入 → 8 回合交易 → 翻牌 → 開榜 → 覆盤
+import * as E from "./engine.js";
+import { avatar, suiSVG, AFEI, AVCLIP, SKIN, HAIRC, BGS, SHIRT, HAIRS, ACCS } from "./art.js";
+import { lineChart, spark } from "./chart.js";
+
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const app = $("#app");
+
+// ---------- 儲存（全部包 try/catch：私密視窗可能沒有 localStorage） ----------
+const store = {
+  get(k, d = null) { try { const v = localStorage.getItem("cs2." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem("cs2." + k, JSON.stringify(v)); } catch {} },
+  del(k) { try { localStorage.removeItem("cs2." + k); } catch {} },
+  clearAll() { try { Object.keys(localStorage).filter((k) => k.startsWith("cs2.")).forEach((k) => localStorage.removeItem(k)); } catch {} },
+};
+
+const rnd = (n) => Math.floor(Math.random() * n);
+const S = {
+  view: "home",
+  index: [],
+  profile: store.get("profile") || { nick: "", av: { skin: rnd(4), hair: rnd(5), hc: rnd(5), acc: rnd(4), bg: rnd(6), shirt: rnd(4) } },
+  settings: Object.assign({ timer: 240, cryptoCap: 10, trap: true, sound: false }, store.get("settings") || {}),
+  pack: null, game: null, npcs: [], basket: [], sel: null, tab: "news", side: "buy", qty: "",
+  m: "main", deadline: 0, report: null, flipped: new Set(), rankShown: 0, rankBy: "steady", yearShown: false,
+  toast: null, extraShown: {}, reasonDraft: "", reasonTag: "",
+};
+let timerId = 0, toastId = 0, extraId = 0;
+
+// ---------- 格式 ----------
+const cur = () => S.pack.currency;
+const money = (v, d = 0) => `${(+v).toLocaleString("zh-TW", { minimumFractionDigits: d, maximumFractionDigits: d })} ${cur().unit}`;
+const fmtPx = (v) => (v == null ? "—" : v === 0 ? "0" : v >= 1000 ? Math.round(v).toLocaleString("zh-TW") : v >= 10 ? v.toFixed(2) : v >= 1 ? v.toFixed(3) : v.toPrecision(3));
+const pct = (v, d = 2) => (v == null || !isFinite(v) ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(d)}%`);
+const dir = (v) => (v > 1e-9 ? "up" : v < -1e-9 ? "down" : "flat");
+const blind = () => S.pack.fog === "blind";
+function dlabel(gi) {
+  const p = S.pack;
+  if (blind()) {
+    const r = gi - p.start;
+    return r < 0 ? "開局前" : r === 0 ? "開局" : `第 ${r} 回合`;
+  }
+  const d = new Date(p.dates[gi]);
+  return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+}
+const ym = (s) => { const d = new Date(s); return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`; };
+const qtyLabel = (p, q) => (E.fractional(p) ? `${(+q).toLocaleString("zh-TW", { maximumFractionDigits: 4 })} ${p.unit_label}` : p.unit > 1 && q % p.unit === 0 ? `${q / p.unit} ${p.unit_label}` : `${(+q).toLocaleString("zh-TW")} 股`);
+const TAGS = ["看好前景", "擔心風險", "跟著新聞", "分散配置", "便宜就買", "先觀望"];
+const CAT = { stock: "股票", fund: "基金", bond: "債券", hedge: "避險與其他", trap: "結構型商品", crypto: "高波動資產" };
+const CATC = { stock: "var(--c1)", fund: "var(--c3)", bond: "var(--c5)", hedge: "var(--c4)", trap: "var(--seal)", crypto: "var(--c6)", cash: "var(--c7)" };
+
+// ---------- 載入 ----------
+async function loadIndex() {
+  try {
+    const r = await fetch("packs/index.json", { cache: "no-cache" });
+    S.index = r.ok ? await r.json() : [];
+  } catch { S.index = []; }
+}
+async function loadPack(code) {
+  const r = await fetch(`packs/${code}.json`, { cache: "no-cache" });
+  if (!r.ok) throw new Error("劇本載入失敗");
+  const p = await r.json();
+  // 老師設定：陷阱商品、比特幣上限 0% 時整檔不顯示
+  p.products = p.products.filter((x) => !(x.category === "trap" && !S.settings.trap) && !(x.category === "crypto" && S.settings.cryptoCap === 0));
+  return p;
+}
+
+// ---------- 首頁 ----------
+function viewHome() {
+  const recs = Object.fromEntries(S.index.map((s) => [s.code, store.get("rec." + s.code)]));
+  const runs = Object.fromEntries(S.index.map((s) => [s.code, store.get("run." + s.code)]));
+  const pr = S.profile;
+  const total = S.index.reduce((a, s) => a + (recs[s.code] ? 1 : 0), 0);
+  app.innerHTML = `<main class="wrap home">
+  <div class="hero">${suiSVG("happy", 120)}
+    <div style="display:grid;gap:10px">
+      <div style="display:flex;gap:12px;align-items:center"><span class="seal-mark">穗</span><h1>長穗投資教室</h1></div>
+      <div class="bubble"><b>溫穗・時光機引導員</b><p>每一個劇本，都是一段真的發生過的歷史。你只會知道當時的人知道的事，結局要走完才揭曉。</p></div>
+    </div>
+  </div>
+  <section class="card profile">
+    ${avatar(pr.av, 56)}
+    <label>暱稱 <input id="nick" maxlength="8" value="${esc(pr.nick)}" placeholder="最多 8 字"></label>
+    <button class="btn ghost sm" data-act="avedit">換造型</button>
+    <span class="muted small">已完成 ${total}／${S.index.length} 個劇本</span>
+    <span style="margin-left:auto;display:flex;gap:8px"><button class="btn ghost sm" data-act="settings">⚙ 課堂設定</button></span>
+    <div id="avbox" class="hide" style="width:100%"></div>
+  </section>
+  <h2>選擇劇本</h2>
+  ${S.index.length ? "" : `<p class="card">找不到劇本資料。請先執行 <code>python -X utf8 data/tools/sync_packs.py</code> 把驗證通過的資料包複製到 <code>game/packs/</code>。</p>`}
+  <div class="scen-grid">${S.index.map((s, k) => {
+    const rec = recs[s.code], run = runs[s.code];
+    const st = rec ? `<span class="st done">已完成　穩健分 ${rec.steady.toFixed(1)}</span>` : run ? `<span class="st">進行中・第 ${run.game.i} 回合</span>` : "";
+    return `<button class="scen" data-act="pick" data-code="${s.code}" style="--sc:${s.color || "#24407a"}">
+      ${st}<div class="yr">${s.fog === "blind" ? "？？？？" : esc(s.period)}<small>劇本 ${k + 1}・${esc(s.fog === "blind" ? s.blind_label : s.title)}</small></div>
+      <div class="body"><div>${esc(s.hook || "")}</div><div class="who">身分：${esc(s.who)}・本金 ${Number(s.capital).toLocaleString("zh-TW")} ${esc(s.unit)}${s.fog === "open" ? "・明牌" : s.fog === "blind" ? "・全盲" : ""}</div></div>
+    </button>`;
+  }).join("")}</div>
+  <p class="foot">價格、新聞與公司資料皆取自真實歷史並附出處，商品名稱在劇本結束前經過改寫。漲跌顏色依台灣慣例，紅漲綠跌。本遊戲不使用真實金錢。士鈞老師設計</p>
+</main>`;
+  $("#nick").addEventListener("input", (e) => { S.profile.nick = e.target.value.slice(0, 8); store.set("profile", S.profile); });
+}
+
+function avEditor() {
+  const a = S.profile.av;
+  const g = (k, label, opts) => `<div class="opts"><span class="muted small" style="width:3em">${label}</span>${opts.map((o, i) => `<button class="opt ${o.t ? "txt" : ""}" aria-pressed="${a[k] === i}" data-act="av" data-k="${k}" data-v="${i}">${o.t ? esc(o.t) : `<span class="sw" style="background:${o.c}"></span>`}</button>`).join("")}</div>`;
+  return `<div style="display:grid;gap:8px;margin-top:8px">${g("skin", "膚色", SKIN.map((c) => ({ c })))}${g("hair", "髮型", HAIRS.map((t) => ({ t })))}${g("hc", "髮色", HAIRC.map((c) => ({ c })))}${g("acc", "配件", ACCS.map((t) => ({ t })))}${g("shirt", "上衣", SHIRT.map((c) => ({ c })))}${g("bg", "背景", BGS.map((c) => ({ c })))}</div>`;
+}
+
+function settingsModal() {
+  const s = S.settings;
+  const sel = (k, opts) => `<span class="seg">${opts.map(([v, t]) => `<button aria-pressed="${s[k] === v}" data-act="set" data-k="${k}" data-v="${JSON.stringify(v)}">${t}</button>`).join("")}</span>`;
+  modal(`<h2>課堂設定</h2>
+  <div style="display:grid;gap:14px">
+    <div>每回合倒數　${sel("timer", [[0, "不倒數"], [180, "3 分"], [240, "4 分"], [300, "5 分"], [480, "8 分"]])}<p class="muted small">倒數歸零仍未送出，本回合視為觀望，持股不變。</p></div>
+    <div>高波動資產上限　${sel("cryptoCap", [[0, "0%（不顯示）"], [5, "5%"], [10, "10%"]])}</div>
+    <div>陷阱商品（只在 2008 劇本）　${sel("trap", [[true, "開"], [false, "關"]])}</div>
+    <div>收盤鐘聲　${sel("sound", [[false, "關"], [true, "開"]])}</div>
+    <div style="border-top:1px dashed var(--line);padding-top:12px"><button class="btn ghost sm" data-act="wipe1">清除這台裝置的所有紀錄</button> <span id="wipeask"></span></div>
+  </div>
+  <div style="text-align:right"><button class="btn" data-act="close">完成</button></div>`);
+}
+
+// ---------- 通用 modal ----------
+function modal(html) {
+  closeModal();
+  const o = document.createElement("div");
+  o.className = "overlay";
+  o.id = "overlay";
+  o.innerHTML = `<div class="modal" role="dialog" aria-modal="true">${html}</div>`;
+  document.body.appendChild(o);
+}
+function closeModal() { $("#overlay")?.remove(); }
+
+// ---------- 開始劇本 ----------
+async function pick(code) {
+  const meta = S.index.find((s) => s.code === code);
+  const run = store.get("run." + code), rec = store.get("rec." + code);
+  if (run) return startPlay(code, run);
+  if (rec) {
+    modal(`<h2>${esc(meta.fog === "blind" && !rec ? meta.blind_label : meta.title)}：已完成</h2>
+      <p>正式成績只算第一次。你可以回顧覆盤，或進入「平行時空」重玩（不計分、不進排行榜），看看如果當時做了不同決定會怎樣。</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end"><button class="btn ghost" data-act="close">取消</button><button class="btn ghost" data-act="review" data-code="${code}">回顧覆盤</button><button class="btn" data-act="sandbox" data-code="${code}">進入平行時空</button></div>`);
+    return;
+  }
+  S.pack = await loadPack(code);
+  S.mode = "live";
+  S.view = "intro";
+  render();
+}
+
+function viewIntro() {
+  const p = S.pack, id = p.identity, it = p.intro;
+  const months = id.salary ? Math.round(p.capital / id.salary) : null;
+  app.innerHTML = `<main class="wrap intro">
+  <div class="timewarp">${blind() ? "？？？？" : new Date(p.dates[p.start]).getFullYear()}</div>
+  <div class="hero">${suiSVG("calm", 104)}<div class="bubble"><b>溫穗</b><p>${esc(p.rounds[0].sui.before)}</p></div></div>
+  <div class="igrid">
+    <section class="card idcard"><h2>你的身分</h2><dl>
+      <dt>身分</dt><dd>${esc(id.who)}${id.age ? `，${id.age} 歲` : ""}</dd>
+      ${id.job ? `<dt>工作</dt><dd>${esc(id.job)}</dd>` : ""}
+      ${id.salary ? `<dt>月薪</dt><dd class="num">${money(id.salary)}</dd>` : ""}
+      <dt>本金</dt><dd><b class="num">${money(p.capital)}</b>${months ? `<span class="muted small">（約 ${months} 個月薪水）</span>` : ""}</dd>
+      ${p.cpi_multiplier?.value && !blind() ? `<dt>換算</dt><dd class="small">當年 1 ${esc(cur().unit)}約等於今天 ${p.cpi_multiplier.value} ${esc(cur().unit)}</dd>` : ""}
+    </dl><p style="margin-top:10px">${esc(id.story || "")}</p></section>
+    <section class="card"><h2>${blind() ? "那一年的頭條" : "這時候的頭條"}</h2><ul class="hl">${(it.headlines || []).map((h) => `<li>${blind() ? "" : `<div class="d">${esc(h.date)}</div>`}${esc(h.t)}</li>`).join("")}</ul></section>
+    <section class="card"><h2>當時的物價</h2><ul class="hl">${(it.prices || []).map((x) => `<li><b>${esc(x.item)}</b>　<span class="num">${esc(x.price)}</span></li>`).join("")}</ul>
+      ${(it.pop || []).length ? `<h3 style="margin-top:14px">大家在聊</h3><ul class="hl">${it.pop.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+      ${it.media ? `<h3 style="margin-top:14px">消息從哪裡來</h3><p>${esc(it.media)}</p>` : ""}</section>
+  </div>
+  <section class="card"><h2>規則</h2><ul style="margin:8px 0 0;padding-left:1.3em;display:grid;gap:4px">
+    <li>共 8 回合，每回合約 4 分鐘：讀新聞、看盤、下單，點一個理由標籤後送出。送出就不能改。</li>
+    <li>所有委託以當回合收盤價成交，付真實的手續費與交易稅。沒有融資、沒有借錢。</li>
+    <li>成績看<b>穩健分＝累積報酬 − 0.5 × 最大回撤</b>。賺很多但中途大跌，分數也會被扣。</li>
+    <li>${S.mode === "sandbox" ? "這是平行時空：不計分、不進排行榜。" : "正式成績只算第一次，關掉網頁也會從原處接續。"}</li>
+  </ul></section>
+  <div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn ghost" data-act="home">回首頁</button><button class="btn seal" data-act="go">搭上時光機，出發</button></div>
+</main>`;
+}
+
+function startPlay(code, run) {
+  return (async () => {
+    S.pack = await loadPack(code);
+    if (run) {
+      S.game = run.game; S.basket = run.basket || []; S.mode = run.game.mode; S.reasonDraft = run.reason || ""; S.reasonTag = run.tag || "";
+    } else {
+      S.game = E.newGame(S.pack, { mode: S.mode }); S.basket = []; S.reasonDraft = ""; S.reasonTag = "";
+    }
+    S.npcs = S.pack.npcs.map((n) => E.simulateNPC(S.pack, n));
+    S.sel = S.sel && E.product(S.pack, S.sel) ? S.sel : S.pack.products[0].id;
+    S.tab = "news"; S.view = S.game.done ? "reveal" : "play";
+    S.flipped = new Set(); S.rankShown = 0; S.yearShown = false; S.extraShown = {};
+    beginRound();
+    render();
+  })();
+}
+const saveRun = () => { if (S.game && !S.game.done) store.set((S.game.mode === "sandbox" ? "sand." : "run.") + S.pack.code, { game: S.game, basket: S.basket, reason: S.reasonDraft, tag: S.reasonTag }); };
+
+function beginRound() {
+  clearInterval(timerId); clearTimeout(extraId);
+  if (S.view !== "play") return;
+  if (S.settings.timer > 0) {
+    S.deadline = Date.now() + S.settings.timer * 1000;
+    timerId = setInterval(tick, 500);
+  } else S.deadline = 0;
+  const ex = S.pack.rounds[S.game.i]?.extra;
+  if (ex && !S.extraShown[S.game.i]) extraId = setTimeout(() => { S.extraShown[S.game.i] = true; showToast(`<b>號外</b>${esc(ex.t)}`); if (S.tab === "news") renderMain(); }, 25000);
+}
+function tick() {
+  const el = $("#timer");
+  const left = Math.max(0, Math.ceil((S.deadline - Date.now()) / 1000));
+  if (el) { el.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`; el.classList.toggle("hurry", left <= 30); }
+  if (left <= 0) { clearInterval(timerId); doSubmit(true); }
+}
+function showToast(html) {
+  clearTimeout(toastId);
+  $("#toast")?.remove();
+  const t = document.createElement("div");
+  t.className = "toast"; t.id = "toast"; t.innerHTML = html; t.setAttribute("role", "status");
+  document.body.appendChild(t);
+  toastId = setTimeout(() => t.remove(), 9000);
+}
+
+// ---------- 交易畫面 ----------
+const g = () => S.game;
+const gi = () => S.pack.start + g().i;
+function chg(p, i = g().i) {
+  const a = S.pack.start + i;
+  const now = E.price(S.pack, p, i);
+  const prevIdx = a - 1;
+  if (prevIdx < 0) return null;
+  const pv = p.px[prevIdx] == null ? null : p.px[prevIdx] * (p.currency === cur().code ? 1 : S.pack.fx[p.currency][prevIdx]);
+  return pv ? (now / pv - 1) * 100 : null;
+}
+
+function viewPlay() {
+  const p = S.pack, st = g(), m = E.metrics(p, st);
+  const prev = st.values.length >= 2 ? st.values[st.values.length - 2] : p.capital;
+  const roundPnl = st.i === 0 ? 0 : (m.value / prev - 1) * 100;
+  const lbl = p.rounds[st.i].label;
+  app.innerHTML = `<div class="topbar"><div class="wrap">
+    <div class="era"><span class="seal-mark" style="width:32px;height:32px;font-size:19px">穗</span><b>${esc(dlabel(gi()))}</b><span class="muted">${esc(blind() ? p.blind_label : p.title)}・${esc(lbl)}</span></div>
+    <div class="pips" aria-label="回合進度">${Array.from({ length: 9 }, (_, k) => `<span class="pip ${k < st.i ? "done" : k === st.i ? "now" : ""}"></span>`).join("")}</div>
+    <div class="kpis">
+      ${S.deadline ? `<span class="timer" id="timer">--:--</span>` : ""}
+      <div class="kpi"><span>總資產</span><b>${money(m.value)}</b></div>
+      <div class="kpi"><span>上回合</span><b class="${dir(roundPnl)}">${st.i ? pct(roundPnl) : "—"}</b></div>
+      <div class="kpi"><span>累積</span><b class="${dir(m.cum)}">${pct(m.cum)}</b></div>
+      <button class="btn ghost sm" data-act="passbook">存摺</button>
+      ${S.mode === "sandbox" ? `<span class="tag scam">平行時空</span>` : ""}
+    </div></div></div>
+  <div class="wrap desk" data-m="${S.m}">
+    <aside class="col c-quotes"><details open class="card" style="padding:0"><summary class="small muted" style="padding:8px 14px;cursor:pointer">行情表（${p.products.length} 檔）</summary><div class="qlist" id="qlist"></div></details></aside>
+    <section class="col c-main"><div class="card" id="main"></div></section>
+    <aside class="col c-order">
+      <div class="card panel" id="basket"></div>
+      <div class="card panel"><h2>本回合理由</h2>
+        <div class="quick" id="tags">${TAGS.map((t) => `<button data-act="tag" data-v="${t}" aria-pressed="${S.reasonTag === t}">${t}</button>`).join("")}</div>
+        <textarea id="reason" maxlength="200" style="min-height:52px;margin-top:8px" placeholder="想多寫一句也可以（選填）">${esc(S.reasonDraft)}</textarea>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;gap:8px;flex-wrap:wrap"><span class="muted small" id="rcount"></span><button class="btn seal" id="submit" data-act="submit"></button></div>
+      </div>
+      <div class="card panel" id="holdings"></div>
+    </aside>
+  </div>
+  <nav class="mtabs" role="tablist">${[["quotes", "行情"], ["main", "看盤"], ["order", "下單"]].map(([k, t]) => `<button role="tab" aria-selected="${S.m === k}" data-act="mtab" data-v="${k}">${t}</button>`).join("")}</nav>
+  <div class="suibar"><div class="wrap">${suiSVG("calm", 70)}<div class="bubble"><b>溫穗</b><p>${esc(p.rounds[st.i].sui.before)}</p></div></div></div>`;
+  renderQuotes(); renderMain(); renderBasket(); renderHoldings(); updateSubmit();
+  $("#reason").addEventListener("input", (e) => { S.reasonDraft = e.target.value; updateSubmit(); saveRun(); });
+  if (S.deadline) tick();
+}
+
+function renderQuotes() {
+  const p = S.pack, el = $("#qlist");
+  if (!el) return;
+  const cats = ["stock", "fund", "bond", "hedge", "trap", "crypto"];
+  el.innerHTML = cats.map((c) => {
+    const list = p.products.filter((x) => x.category === c);
+    if (!list.length) return "";
+    return `<h3>${CAT[c]}</h3>` + list.map((x) => {
+      const px = E.price(p, x, g().i), ch = chg(x);
+      const dead = px === 0;
+      return `<button class="qrow ${dead ? "dead" : ""}" data-act="sel" data-id="${x.id}" aria-current="${S.sel === x.id}">
+        <span class="nm">${esc(x.alias)}${g().hold[x.id] ? `<i class="own" title="持有中"></i>` : ""}</span><span class="pr">${dead ? "下市" : fmtPx(px)}</span>
+        <span class="sec">${esc(x.sector)}${x.currency !== cur().code ? `・${blind() ? "外幣" : esc(x.currency)}` : ""}</span><span class="ch ${dir(ch)}">${dead ? "" : pct(ch)}</span></button>`;
+    }).join("");
+  }).join("");
+}
+
+function stars(val, key, x) {
+  if (val == null) return `<span class="stars"><i>☆☆☆☆☆</i></span>`;
+  const peers = S.pack.products.filter((y) => y.category === x.category && y.card?.[key] != null).map((y) => y.card[key]).sort((a, b) => a - b);
+  const rank = peers.length > 1 ? peers.indexOf(val) / (peers.length - 1) : 0.5;
+  const n = Math.max(1, Math.min(5, Math.round(rank * 4) + 1));
+  return `<span class="stars">${"★".repeat(n)}<i>${"★".repeat(5 - n)}</i></span>`;
+}
+
+function renderMain() {
+  const el = $("#main");
+  if (!el) return;
+  const p = S.pack, x = E.product(p, S.sel), r = p.rounds[g().i];
+  const unjudged = r.news.some((_, j) => !g().judgments[`${g().i}-${j}`]);
+  const tabs = [["news", "新聞"], ["chart", "走勢"], ["card", "公司卡"], ["dash", "儀表板"]];
+  let body = "";
+  if (S.tab === "news") {
+    const ex = r.extra && S.extraShown[g().i] ? `<div class="extra"><b>號外</b><p>${esc(r.extra.t)}</p></div>` : "";
+    const q = r.quote ? `<div class="quotebox"><p>「${esc(r.quote.t)}」</p><small class="muted">── ${esc(r.quote.who)}${blind() ? "" : `，${esc(r.quote.date)}`}</small></div>` : "";
+    const older = g().i > 0 ? `<details class="oldnews"><summary>之前的新聞</summary><ul class="news" style="margin-top:10px">${p.rounds.slice(0, g().i).map((rr, k) => rr.news.map((n) => `<li><div class="src">${esc(dlabel(p.start + k))}・${esc(n.src)}</div><div>${esc(n.t)}</div></li>`).join("")).reverse().join("")}</ul></details>` : "";
+    body = `<h2 style="margin-bottom:10px">${esc(dlabel(gi()))}・${esc(r.label)}</h2>${ex}<ul class="news">${r.news.map((n, j) => {
+      const c = g().judgments[`${g().i}-${j}`];
+      return `<li><div class="src"><span>${esc(n.src)}</span>${blind() ? "" : `<span>${esc(n.date)}</span>`}</div><div class="t">${esc(n.t)}</div>
+      <div class="judge"><span class="muted">你的判斷：</span><button class="jbtn" aria-pressed="${c === "signal"}" data-act="judge" data-j="${j}" data-v="signal">會影響市場</button><button class="jbtn" aria-pressed="${c === "noise"}" data-act="judge" data-j="${j}" data-v="noise">雜訊</button></div></li>`;
+    }).join("")}</ul>${q}${older}`;
+  } else if (S.tab === "dash") {
+    body = `<h2 style="margin-bottom:10px">總經儀表板</h2><div class="dash">${p.indicators.map((ind) => {
+      const vals = ind.values.slice(0, gi() + 1);
+      let k = vals.length - 1; while (k >= 0 && vals[k] == null) k--;
+      const v = k >= 0 ? vals[k] : null;
+      let k2 = k - 1; while (k2 >= 0 && vals[k2] == null) k2--;
+      const d = v != null && k2 >= 0 ? v - vals[k2] : null;
+      return `<div class="ind"><span>${esc(ind.name)}</span><b>${v == null ? "未公布" : fmtPx(v)}<small class="muted" style="font-size:13px"> ${esc(ind.unit || "")}</small></b>
+        <span class="${d == null ? "" : dir(d)}">${d == null ? "" : `較前次 ${d > 0 ? "+" : ""}${fmtPx(Math.abs(d)) === "0" ? "0" : (d > 0 ? "" : "−") + fmtPx(Math.abs(d))}`}</span>${spark(vals)}</div>`;
+    }).join("")}</div><p class="muted small" style="margin-top:10px">只顯示到今天為止已經公布的數字。</p>`;
+  } else {
+    const px = E.price(p, x, g().i), ch = chg(x), dead = px === 0;
+    const head = `<div class="phead"><h2>${esc(x.alias)}</h2><span class="tag">${esc(x.sector)}</span><span class="tag">${CAT[x.category]}</span>${x.currency !== cur().code ? `<span class="tag">${blind() ? "外幣" : esc(x.currency)} 計價</span>` : ""}
+      <span style="margin-left:auto;text-align:right"><span class="px">${dead ? "下市" : fmtPx(px)}</span> <span class="${dir(ch)} num">${dead ? "" : pct(ch)}</span><br><span class="muted small">當地貨幣報價（${esc(cur().name)}）</span></span></div><p class="desc">${esc(x.desc)}</p>`;
+    if (S.tab === "chart") {
+      const pts = p.dates.slice(0, gi() + 1).map((d, k) => ({ t: new Date(d), y: x.px[k] == null ? null : x.px[k] * (x.currency === cur().code ? 1 : p.fx[x.currency][k]) }));
+      const chart = lineChart({ series: [{ name: x.alias, color: "var(--brand)", pts }], x0: new Date(p.dates[0]), x1: new Date(p.dates[p.dates.length - 1]), fogFrom: new Date(p.dates[gi()]), hideDates: blind(), marks: [{ t: new Date(p.dates[p.start]), label: "開局" }] });
+      body = head + chart;
+    } else {
+      if (g().viewed[x.id] == null) { g().viewed[x.id] = g().i; saveRun(); }
+      const c = x.card || {};
+      const row = (k, name, unit, fmt = (v) => v) => `<div class="stat"><span>${name}</span>${stars(c[k], k, x)}<span>${c[k] == null ? `<span class="na">當年未公開</span>` : `<span class="v">${fmt(c[k])}</span> ${unit}`}</span></div>`;
+      let stats = "";
+      if (c.bond) stats = `<div class="stat"><span>票面利率</span><span></span><span class="v">${c.bond.coupon ?? "—"}%</span></div><div class="stat"><span>到期</span><span></span><span class="v">${c.bond.maturity ?? "—"}</span></div><div class="stat"><span>信用評等</span><span></span><span class="v">${esc(c.bond.rating ?? "—")}</span></div>`;
+      else if (c.fund) stats = `<div class="stat"><span>費用率</span><span></span><span class="v">${c.fund.fee ?? "—"}%</span></div><div class="stat"><span>追蹤</span><span></span><span>${esc(c.fund.tracks ?? "—")}</span></div>`;
+      else if (["stock", "etf"].includes(x.kind)) stats = row("pe", "本益比", "倍") + row("de", "負債倍數", "倍") + row("yield", "殖利率", "%") + row("growth", "營收成長", "%", (v) => (v > 0 ? "+" : "") + v);
+      body = head + `<div class="gcard"><header><b>${esc(x.alias)}</b><span class="muted small">${esc(x.sector)}${c.founded ? `・${esc(c.founded)}` : ""}</span></header>
+        ${stats || `<p class="muted small">這類商品沒有財報能力值，請看商品說明與走勢。</p>`}
+        ${c.quote ? `<blockquote>「${esc(c.quote.t)}」<small>── ${esc(c.quote.who)}${blind() ? "" : `，${esc(c.quote.date)}`}</small></blockquote>` : ""}
+        <span class="muted small">資料基準：${esc(c.as_of || "—")}。星等只是同類商品中的高低排名，不代表好壞。</span></div>`;
+    }
+    body += orderBox(x, dead);
+  }
+  el.innerHTML = `<div class="ptabs" role="tablist">${tabs.map(([k, t]) => `<button class="ptab" role="tab" aria-selected="${S.tab === k}" data-act="tab" data-v="${k}">${t}${k === "news" && unjudged ? `<span class="dot"></span>` : ""}</button>`).join("")}</div>${body}`;
+  const qi = $("#qty");
+  if (qi) qi.addEventListener("input", (e) => { S.qty = e.target.value; updateEst(); });
+  updateEst();
+}
+
+function orderBox(x, dead) {
+  if (dead) return `<div class="order"><p class="muted">這檔商品已經下市，無法交易。持有的部位只剩紀念價值。</p></div>`;
+  const frac = E.fractional(x), own = g().hold[x.id] || 0, cap = S.pack.capital;
+  const quick = S.side === "sell"
+    ? [[own / 2, "一半"], [own, "全部"]]
+    : frac ? [[cap * 0.02, ""], [cap * 0.05, ""], [cap * 0.1, ""]] : x.unit > 1 ? [[x.unit, `+1 ${x.unit_label}`], [x.unit * 5, `+5 ${x.unit_label}`], [100, "+100 股"]] : [[1, "+1"], [10, "+10"], [100, "+100"]];
+  const unitHint = S.side === "sell" ? (frac ? `賣出數量（${x.unit_label}）` : "賣出股數") : frac ? `買進金額（${cur().unit}）` : `買進股數${x.unit > 1 ? `（1 ${x.unit_label}＝${x.unit.toLocaleString()} 股，可買零股）` : ""}`;
+  return `<div class="order">
+    <div class="orow"><span class="seg"><button aria-pressed="${S.side === "buy"}" data-act="side" data-v="buy">買進</button><button aria-pressed="${S.side === "sell"}" data-act="side" data-v="sell" ${own ? "" : "disabled"}>賣出</button></span>
+      <span class="muted small">持有 ${own ? qtyLabel(x, own) : "0"}</span></div>
+    <label class="orow"><span class="small">${unitHint}</span><input id="qty" inputmode="decimal" value="${esc(S.qty)}" autocomplete="off"></label>
+    <div class="quick">${quick.map(([v, t]) => `<button data-act="quick" data-v="${v}" data-add="${S.side === "buy" && !frac ? 1 : 0}">${t || money(v)}</button>`).join("")}</div>
+    <div class="orow"><span class="small muted" id="est"></span><button class="btn sm" data-act="addorder" style="margin-left:auto">加入委託籃</button></div>
+  </div>`;
+}
+
+function orderQty(x) {
+  const v = parseFloat(String(S.qty).replace(/,/g, ""));
+  if (!(v > 0)) return 0;
+  const px = E.price(S.pack, x, g().i);
+  if (S.side === "buy" && E.fractional(x)) {
+    const f = E.feeFor(S.pack, x, "buy", v, g().i);
+    return Math.max(0, (v - f.fee) / px);
+  }
+  return v;
+}
+function updateEst() {
+  const el = $("#est"); if (!el) return;
+  const x = E.product(S.pack, S.sel), q = orderQty(x);
+  if (!q) { el.textContent = ""; return; }
+  const px = E.price(S.pack, x, g().i), amt = (E.fractional(x) ? q : Math.floor(q)) * px;
+  const f = E.feeFor(S.pack, x, S.side, amt, g().i, E.fractional(x) ? null : Math.floor(q));
+  el.textContent = `約 ${qtyLabel(x, E.fractional(x) ? +q.toFixed(4) : Math.floor(q))}，${money(amt)}，費用 ${money(f.fee + f.tax)}`;
+}
+
+function renderBasket() {
+  const el = $("#basket"); if (!el) return;
+  const p = S.pack, pv = E.preview(p, g(), S.basket, { trapAnswers: g().trapAnswers, cryptoCap: S.settings.cryptoCap });
+  const fees = pv.lines.reduce((s, l) => s + l.fee + l.tax, 0);
+  const cats = {}; let tot = pv.cashAfter;
+  for (const [id, q] of Object.entries(pv.holdAfter)) { const x = E.product(p, id); const v = q * (E.price(p, x, g().i) || 0); cats[x.category] = (cats[x.category] || 0) + v; tot += v; }
+  cats.cash = Math.max(0, pv.cashAfter);
+  const trapBuys = S.basket.filter((o) => o.side === "buy" && E.product(p, o.id).category === "trap");
+  el.innerHTML = `<h2>委託籃 <span class="muted small">${S.basket.length} 筆</span></h2>
+    ${pv.lines.length ? pv.lines.map((l) => { const x = E.product(p, l.id); return `<div class="bline"><span class="sd ${l.side}">${l.side === "buy" ? "買" : "賣"}</span><span>${esc(x.alias)}<br><span class="muted small">${qtyLabel(x, l.qty)} × ${fmtPx(l.px)}</span></span><span class="num">${money(l.amount)}</span><button class="x" data-act="rmorder" data-id="${l.id}" data-side="${l.side}" aria-label="移除">×</button></div>`; }).join("") : `<p class="muted small">還沒有委託。不買不賣也是一種決定，而且不用付手續費。</p>`}
+    <div class="sum"><span>目前現金</span><span class="num">${money(g().cash)}</span><span>預估手續費與稅</span><span class="num">${money(fees)}</span><span><b>送出後現金</b></span><span class="num"><b class="${pv.cashAfter < 0 ? "down" : ""}">${money(pv.cashAfter)}</b></span></div>
+    <div class="stackbar">${Object.entries(cats).filter(([, v]) => v > 0).map(([k, v]) => `<i style="width:${(v / tot) * 100}%;background:${CATC[k]}" title="${k === "cash" ? "現金" : CAT[k]}"></i>`).join("")}</div>
+    <div class="legend">${Object.entries(cats).filter(([, v]) => v > 0).map(([k, v]) => `<span style="--c:${CATC[k]}">${k === "cash" ? "現金" : CAT[k]} ${((v / tot) * 100).toFixed(0)}%</span>`).join("")}</div>
+    ${trapBuys.map((o) => `<div style="margin-top:10px"><label class="small"><b>購買前請回答：</b>你能用一句話說明「${esc(E.product(p, o.id).alias)}」靠什麼賺錢嗎？<textarea data-trap="${o.id}" maxlength="120">${esc(g().trapAnswers[o.id] || "")}</textarea></label></div>`).join("")}
+    ${pv.errors.length ? `<div class="errs">${pv.errors.map((e) => `<span>・${esc(e)}</span>`).join("")}</div>` : ""}`;
+  el.querySelectorAll("textarea[data-trap]").forEach((t) => t.addEventListener("input", (e) => {
+    g().trapAnswers[e.target.dataset.trap] = e.target.value; updateSubmit(); saveRun();
+    const v = E.preview(S.pack, g(), S.basket, { trapAnswers: g().trapAnswers, cryptoCap: S.settings.cryptoCap });
+    const box = el.querySelector(".errs");
+    if (box) box.innerHTML = v.errors.map((m) => `<span>・${esc(m)}</span>`).join("");
+  }));
+  updateSubmit();
+}
+
+function renderHoldings() {
+  const el = $("#holdings"); if (!el) return;
+  const p = S.pack, ids = Object.keys(g().hold);
+  el.innerHTML = `<h2>庫存</h2>${ids.length ? `<table class="htable"><thead><tr><th>商品</th><th>數量</th><th>市值</th><th>損益</th></tr></thead><tbody>${ids.map((id) => {
+    const x = E.product(p, id), q = g().hold[id], v = q * (E.price(p, x, g().i) || 0), b = g().basis[id] || 0, r = b ? (v / b - 1) * 100 : 0;
+    return `<tr data-act="sel" data-id="${id}" class="${v === 0 ? "wall" : ""}"><td>${esc(x.alias)}${v === 0 ? "（壁紙）" : ""}</td><td class="num">${qtyLabel(x, q)}</td><td class="num">${money(v)}</td><td class="num ${dir(r)}">${pct(r, 1)}</td></tr>`;
+  }).join("")}</tbody></table>` : `<p class="muted small">目前全部是現金。</p>`}`;
+}
+
+function updateSubmit() {
+  const b = $("#submit"); if (!b) return;
+  const pv = E.preview(S.pack, g(), S.basket, { trapAnswers: g().trapAnswers, cryptoCap: S.settings.cryptoCap });
+  const rc = $("#rcount"); if (rc) rc.textContent = S.reasonTag ? `理由：${S.reasonTag}` : "請先選一個理由";
+  b.disabled = !pv.ok || !S.reasonTag;
+  b.textContent = S.basket.length ? "送出委託・收盤" : "本回合觀望・收盤";
+}
+
+// ---------- 送出與收盤 ----------
+function doSubmit(auto = false) {
+  clearInterval(timerId); clearTimeout(extraId);
+  let st;
+  try {
+    st = E.submit(S.pack, g(), auto ? [] : S.basket, { reason: [S.reasonTag, S.reasonDraft.trim()].filter(Boolean).join("：" ), auto, cryptoCap: S.settings.cryptoCap });
+  } catch (e) {
+    if (auto) st = E.submit(S.pack, g(), [], { auto: true, cryptoCap: S.settings.cryptoCap });
+    else { showToast(`<b>無法送出</b>${esc(e.message)}`); return; }
+  }
+  const r0 = st.i;
+  const { state, report } = E.advance(S.pack, st);
+  S.game = state; S.basket = []; S.reasonDraft = ""; S.reasonTag = ""; S.qty = ""; S.report = report;
+  if (state.done) finishRun(); else saveRun();
+  if (S.settings.sound) bell();
+  showSettle(r0, report, auto);
+}
+
+function bell() {
+  try {
+    const a = new (window.AudioContext || window.webkitAudioContext)();
+    [880, 660].forEach((f, k) => { const o = a.createOscillator(), gn = a.createGain(); o.frequency.value = f; gn.gain.setValueAtTime(0.2, a.currentTime + k * 0.25); gn.gain.exponentialRampToValueAtTime(0.001, a.currentTime + k * 0.25 + 1.2); o.connect(gn).connect(a.destination); o.start(a.currentTime + k * 0.25); o.stop(a.currentTime + k * 0.25 + 1.3); });
+  } catch {}
+}
+
+function showSettle(r0, rep, auto) {
+  const p = S.pack, r1 = rep.to, round = p.rounds[r1];
+  const mood = rep.pct > 0.5 ? "happy" : rep.pct < -1 ? "worry" : "calm";
+  const dead = p.products.filter((x) => (x.px[p.start + r0] || 0) > 0 && x.px[p.start + r1] === 0);
+  const verdicts = p.rounds[r0].news.map((n, j) => {
+    const c = g().judgments[`${r0}-${j}`];
+    const ok = c && (n.type === "signal") === (c === "signal");
+    return `<div><span class="tag ${n.type}">${n.type === "signal" ? "會影響市場" : n.type === "scam" ? "詐騙" : "雜訊"}</span><span>${c ? (ok ? "✔ 判斷正確" : "✘ 判斷有誤") : "未判斷"}</span><span class="muted small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(n.t)}</span></div>`;
+  }).join("");
+  modal(`<div class="jump"><span>${esc(dlabel(p.start + r0))}</span><span class="arrow">→</span><span>${esc(dlabel(p.start + r1))}</span></div>
+    <h2>${esc(round.label)}</h2>
+    ${auto ? `<p class="tag scam">倒數結束，本回合視為觀望</p>` : ""}
+    ${dead.map((x) => `<div class="delist"><span style="font-size:28px">■</span><div><b>${esc(x.alias)}　下市</b><div class="small">持有的股票變成壁紙。</div></div></div>`).join("")}
+    <div style="display:flex;gap:18px;align-items:flex-end;flex-wrap:wrap"><div><span class="muted small">本回合損益</span><div class="bigpnl ${dir(rep.pnl)}">${rep.pnl >= 0 ? "+" : "−"}${money(Math.abs(rep.pnl))}</div><span class="${dir(rep.pct)} num">${pct(rep.pct)}</span>${rep.dividends ? `<span class="muted small">　含配息 ${money(rep.dividends)}</span>` : ""}${rep.interest ? `<span class="muted small">　利息 ${money(rep.interest)}</span>` : ""}</div>
+      <div class="muted">總資產 <b class="num" style="color:var(--ink);font-size:20px">${money(rep.after)}</b></div></div>
+    ${rep.contrib.length ? `<table class="contrib"><tbody>${rep.contrib.slice(0, 6).map((c) => `<tr><td>${esc(E.product(p, c.id).alias)}</td><td class="num ${dir(c.ret)}">${pct(c.ret, 1)}</td><td class="num ${dir(c.pnl)}">${c.pnl >= 0 ? "+" : "−"}${money(Math.abs(c.pnl))}</td></tr>`).join("")}</tbody></table>` : ""}
+    <div><h3 style="margin-bottom:6px">新聞判讀揭曉</h3><div class="vlist">${verdicts}</div></div>
+    <div style="display:flex;gap:12px;align-items:flex-end">${suiSVG(mood, 84)}<div class="bubble"><b>溫穗</b><p>${esc(round.sui.after)}</p></div></div>
+    <div style="text-align:right"><button class="btn seal" data-act="continue">${g().done ? "劇本結束，翻牌" : "下一回合"}</button></div>`);
+}
+
+function finishRun() {
+  const p = S.pack, st = g(), m = E.metrics(p, st);
+  if (st.mode === "sandbox") { store.del("sand." + p.code); return; }
+  store.del("run." + p.code);
+  const b = E.badges(p, st, S.npcs);
+  store.set("rec." + p.code, { ...m, badges: b, judge: E.judgeScore(p, st), nick: S.profile.nick, finishedAt: new Date().toISOString(), game: st, reflection: "" });
+}
+
+// ---------- 翻牌 ----------
+function viewReveal() {
+  const p = S.pack, st = g();
+  const yr = `${new Date(p.dates[p.start]).getFullYear()}–${new Date(p.dates[p.start + 8]).getFullYear()}`;
+  const ret = (x) => { const a = E.price(p, x, 0), b = E.price(p, x, 8); return a ? (b / a - 1) * 100 : null; };
+  app.innerHTML = `<main class="wrap reveal">
+    <div class="hero">${suiSVG("calm", 100)}<div class="bubble"><b>溫穗</b><p>${esc(p.rounds[8].sui.after)}　現在，讓我們把每一張牌翻過來。</p></div></div>
+    ${blind() ? `<section class="card" style="text-align:center;display:grid;gap:10px;justify-items:center">${S.yearShown ? `<div class="yearreveal">${yr}</div><h2>${esc(p.title)}</h2>` : `<h2>你剛剛走過的，是哪一年、哪個國家？</h2><button class="btn seal" data-act="year">揭曉年代</button>`}</section>` : ""}
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2>翻牌：這 ${p.products.length} 檔商品的真實身分</h2><button class="btn ghost sm" data-act="flipall">全部翻開</button></div>
+    <div class="flipgrid">${p.products.map((x) => {
+      const on = S.flipped.has(x.id), r = ret(x), own = st.trades.some((t) => t.id === x.id);
+      return `<button class="flip ${on ? "on" : ""}" data-act="flip" data-id="${x.id}" aria-label="${esc(x.alias)}"><div class="in">
+        <div class="face front"><small>${esc(x.sector)}${own ? "・你交易過" : ""}</small><b>${esc(x.alias)}</b><small style="margin-top:auto">點一下翻牌</small></div>
+        <div class="face back"><b>${esc(x.secret.real_name)}</b><span class="tk">${esc(x.secret.ticker || "")}</span><span class="r ${dir(r)}">劇本期間 ${pct(r, 1)}</span><span class="fate">${esc(x.secret.fate)}</span></div></div></button>`;
+    }).join("")}</div>
+    <div style="text-align:right"><button class="btn seal" data-act="torank" ${S.flipped.size < p.products.length ? "disabled" : ""}>開榜</button></div>
+  </main>`;
+}
+
+// ---------- 開榜 ----------
+const NPCAV = { dca: { skin: 0, hair: 4, hc: 0, acc: 1, bg: 2, shirt: 0 }, allin: { skin: 1, hair: 0, hc: 3, acc: 2, bg: 1, shirt: 2 }, cash: { skin: 3, hair: 2, hc: 4, acc: 1, bg: 3, shirt: 3 }, scam: { skin: 2, hair: 1, hc: 1, acc: 0, bg: 5, shirt: 1 } };
+function rankRows() {
+  const p = S.pack;
+  const me = { me: true, name: S.profile.nick || "我", av: S.profile.av, desc: S.mode === "sandbox" ? "平行時空的你" : "你", ...E.metrics(p, g()) };
+  const rows = [me, ...S.npcs.map((r) => ({ name: r.npc.name, av: NPCAV[r.npc.type], desc: r.npc.desc, value: r.value, cum: r.cum, mdd: r.mdd, steady: r.steady }))];
+  rows.sort((a, b) => b[S.rankBy] - a[S.rankBy]);
+  return rows;
+}
+function viewRank() {
+  const rows = rankRows(), n = rows.length, shown = S.rankShown;
+  const all = shown >= n;
+  const myRank = rows.findIndex((r) => r.me) + 1;
+  const b = S.mode === "sandbox" ? E.badges(S.pack, g(), S.npcs) : store.get("rec." + S.pack.code)?.badges || [];
+  const rec = store.get("rec." + S.pack.code);
+  app.innerHTML = `<main class="wrap reveal">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h1>開榜</h1>
+      <span class="seg"><button aria-pressed="${S.rankBy === "steady"}" data-act="rankby" data-v="steady">穩健分</button><button aria-pressed="${S.rankBy === "cum"}" data-act="rankby" data-v="cum">累積報酬</button></span></div>
+    <p class="muted">和你一起走過這段歷史的，還有四位「當年的人」。名次從最後一名開始揭曉。</p>
+    <div class="card scroll"><table class="rank"><thead><tr><th>名次</th><th>投資人</th><th>累積報酬</th><th>最大回撤</th><th>穩健分</th><th>終值</th></tr></thead><tbody>
+    ${rows.map((r, k) => { const vis = k >= n - shown; return `<tr class="${r.me ? "me" : ""} ${vis ? "show" : "hidden"}"><td class="pos">${vis ? k + 1 : "?"}</td><td><span class="person">${avatar(r.av, 36)}<span><b>${esc(r.name)}</b><br><span class="muted small">${esc(r.desc)}</span></span></span></td>
+      <td class="num ${dir(r.cum)}">${pct(r.cum, 1)}</td><td class="num down">${r.mdd.toFixed(1)}%</td><td class="num"><b>${r.steady.toFixed(1)}</b></td><td class="num">${money(r.value)}</td></tr>`; }).join("")}
+    </tbody></table></div>
+    ${all ? `<section class="card" style="display:grid;gap:12px"><h2>你是第 ${myRank} 名（共 ${n} 位）</h2>
+      <h3>行為徽章</h3><div class="badges">${Object.entries(E.BADGES).map(([k, v]) => `<div class="badge ${b.includes(k) ? "" : "off"}"><span class="md">${b.includes(k) ? "★" : "・"}</span><span><b>${v.name}</b><br><span class="small muted">${v.desc}</span></span></div>`).join("")}</div>
+      ${S.mode === "live" ? `<label><b>一句話快反思：</b>這個劇本裡，你最想對開局時的自己說什麼？<textarea id="refl" maxlength="300">${esc(rec?.reflection || "")}</textarea></label>` : ""}
+      <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap"><button class="btn ghost" data-act="home">回首頁</button><button class="btn" data-act="todebrief">覆盤</button></div></section>`
+      : `<div style="text-align:center"><button class="btn seal" data-act="nextrank">揭曉${shown === n - 1 ? "第一名" : "下一名"}</button></div>`}
+  </main>`;
+  $("#refl")?.addEventListener("input", (e) => { const r = store.get("rec." + S.pack.code); if (r) { r.reflection = e.target.value; store.set("rec." + S.pack.code, r); } });
+}
+
+// ---------- 覆盤 ----------
+function passbookTable(st) {
+  const p = S.pack;
+  let rows = "";
+  for (let i = 0; i < Math.max(st.i, 0) && i < 8; i++) {
+    const tr = st.trades.filter((t) => t.i === i), sub = st.submits.find((s) => s.i === i);
+    const v0 = i === 0 ? p.capital : st.values[i], v1 = st.values[i + 1];
+    const cost = tr.reduce((s, t) => s + t.fee + t.tax, 0);
+    rows += `<tr><td class="num">${String(i + 1).padStart(2, "0")}</td><td>${esc(dlabel(p.start + i))}<br><span class="muted small">${esc(p.rounds[i].label)}</span></td><td>${tr.length ? tr.map((t) => `<span class="${t.side === "buy" ? "up" : "down"}">${t.side === "buy" ? "買" : "賣"}</span> ${esc(E.product(p, t.id).alias)} ${qtyLabel(E.product(p, t.id), t.qty)}`).join("<br>") : `<span class="muted">${sub?.auto ? "未提交" : "觀望"}</span>`}</td>
+      <td class="num">${cost ? money(cost) : ""}</td><td class="num ${dir(v1 - v0)}">${v1 - v0 >= 0 ? "+" : "−"}${money(Math.abs(v1 - v0))}</td><td class="num">${money(v1)}</td></tr>
+      <tr class="why"><td></td><td colspan="5">${sub?.auto ? "（未提交）" : esc(sub?.reason || "")}</td></tr>`;
+  }
+  return `<div class="scroll"><table class="pb"><thead><tr><th>回合</th><th>日期</th><th>交易</th><th>手續費與稅</th><th>損益</th><th>餘額</th></tr></thead><tbody>${rows || `<tr><td colspan="6" class="muted">還沒有紀錄</td></tr>`}</tbody></table></div>`;
+}
+
+// 覆盤週的完整理由寫作：挑一個回合，寫當時為什麼這樣做、現在怎麼看
+function deepWriting(p) {
+  const rec = store.get("rec." + p.code), d = rec.deep || { round: 0, text: "" };
+  return `<section class="card" style="display:grid;gap:10px"><h2>反思寫作</h2>
+    <p>挑一個你最在意的回合，寫下：當時看到了什麼、為什麼那樣做、現在知道結局後，會不會改？（至少 100 字）</p>
+    <label>回合 <select id="deepr" style="border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:6px 10px">${p.rounds.slice(0, 8).map((r, k) => `<option value="${k}" ${d.round === k ? "selected" : ""}>${esc(dlabel(p.start + k))}・${esc(r.label)}</option>`).join("")}</select></label>
+    <textarea id="deept" maxlength="1000" style="min-height:140px">${esc(d.text)}</textarea>
+    <span class="muted small" id="deepn">${d.text.trim().length} 字（自動儲存在這台裝置）</span></section>`;
+}
+
+function viewDebrief() {
+  const p = S.pack, st = g(), d = p.debrief;
+  const t = (k) => new Date(p.dates[p.start + k]);
+  const pal = ["var(--c3)", "var(--c6)", "var(--c7)", "var(--seal)"];
+  const series = [{ name: S.profile.nick || "我", color: "var(--brand)", width: 3.2, pts: [{ t: t(0), y: p.capital }, ...st.values.slice(1).map((v, k) => ({ t: t(k + 1), y: v }))] },
+    ...S.npcs.map((r, k) => ({ name: r.npc.name, color: pal[k % 4], dash: "5 4", width: 1.8, pts: [{ t: t(0), y: p.capital }, ...r.state.values.slice(1).map((v, j) => ({ t: t(j + 1), y: v }))] }))];
+  const j = E.judgeScore(p, st);
+  app.innerHTML = `<main class="wrap debrief">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h1>覆盤：${esc(p.title)}</h1><div style="display:flex;gap:8px"><button class="btn ghost" data-act="home">回首頁</button><button class="btn" data-act="sandbox" data-code="${p.code}">平行時空：重玩一次</button></div></div>
+    <section class="card"><h2>你和當年的人：總資產走勢</h2>${lineChart({ series, x0: t(0), x1: t(8), hideDates: false })}
+      <div class="legend">${series.map((s) => `<span style="--c:${s.color}">${esc(s.name)}</span>`).join("")}</div></section>
+    <div class="dgrid">
+      <section class="card"><h2>真實經過</h2><p style="white-space:pre-line;margin-top:8px">${esc(d.truth)}</p>
+        ${(d.timeline_truth || []).length ? `<h3 style="margin-top:14px">後來才知道的事</h3><ul class="hl">${d.timeline_truth.map((x) => `<li><div class="d">${esc(x.date)}</div>${esc(x.t)}</li>`).join("")}</ul>` : ""}</section>
+      <section class="card"><h2>課堂概念</h2><div class="theory" style="margin-top:8px">${d.theory.map((x) => `<div><b>${esc(x.n)}</b><p>${esc(x.t)}</p></div>`).join("")}</div>
+        <h3 style="margin-top:14px">討論</h3><ol style="padding-left:1.3em;display:grid;gap:4px">${(d.questions || []).map((q) => `<li>${esc(q)}</li>`).join("")}</ol></section>
+    </div>
+    <section class="card"><h2>八回合新聞，揭曉類型　<span class="muted small">你的判讀 ${j.right}／${j.total}</span></h2>
+      <ul class="news" style="margin-top:10px">${p.rounds.map((r, k) => r.news.map((n, jj) => { const c = st.judgments[`${k}-${jj}`]; return `<li><div class="src"><span class="tag ${n.type}">${n.type === "signal" ? "訊號" : n.type === "scam" ? "詐騙" : "雜訊"}</span><span>${esc(ym(n.date))}・${esc(n.src)}</span>${c ? `<span>你判：${c === "signal" ? "會影響市場" : "雜訊"}${(n.type === "signal") === (c === "signal") ? " ✔" : " ✘"}</span>` : ""}</div><div>${esc(n.t)}</div><div class="muted small">出處：${esc(n.cite)}</div></li>`; }).join("")).join("")}</ul></section>
+    ${S.mode === "live" && store.get("rec." + p.code) ? deepWriting(p) : ""}
+    <section class="card"><h2>存摺明細</h2>${passbookTable(st)}</section>
+    <section class="card"><h2>資料來源</h2><ul class="small" style="padding-left:1.2em">${(d.sources || []).map((s) => `<li>${esc(s)}</li>`).join("")}</ul></section>
+  </main>`;
+}
+
+function bindDeep() {
+  const r = $("#deepr"), t = $("#deept");
+  if (!r) return;
+  const save = () => { const rec = store.get("rec." + S.pack.code); if (!rec) return; rec.deep = { round: +r.value, text: t.value }; store.set("rec." + S.pack.code, rec); $("#deepn").textContent = `${t.value.trim().length} 字${t.value.trim().length < 100 ? "（至少 100 字）" : ""}（自動儲存在這台裝置）`; };
+  r.addEventListener("change", save); t.addEventListener("input", save);
+}
+
+// ---------- render ----------
+function render() {
+  closeModal();
+  window.scrollTo(0, 0);
+  ({ home: viewHome, intro: viewIntro, play: viewPlay, reveal: viewReveal, rank: viewRank, debrief: viewDebrief })[S.view]();
+  if (S.view === "debrief") bindDeep();
+}
+
+// ---------- 事件 ----------
+document.addEventListener("click", async (e) => {
+  const t = e.target.closest("[data-act]");
+  if (!t) { if (e.target.id === "overlay" && !g()?.submits) closeModal(); return; }
+  const a = t.dataset.act, v = t.dataset.v;
+  switch (a) {
+    case "pick": return pick(t.dataset.code);
+    case "home": clearInterval(timerId); S.view = "home"; await loadIndex(); return render();
+    case "go": return startPlay(S.pack.code, null);
+    case "settings": return settingsModal();
+    case "set": S.settings[t.dataset.k] = JSON.parse(v); store.set("settings", S.settings); return settingsModal();
+    case "wipe1": $("#wipeask").innerHTML = `<button class="btn seal sm" data-act="wipe2">確定清除</button>`; return;
+    case "wipe2": store.clearAll(); closeModal(); return render();
+    case "close": closeModal(); if (S.view === "home") render(); return;
+    case "avedit": { const b = $("#avbox"); b.classList.toggle("hide"); b.innerHTML = avEditor(); return; }
+    case "av": S.profile.av[t.dataset.k] = +v; store.set("profile", S.profile); render(); { const b = $("#avbox"); b.classList.remove("hide"); b.innerHTML = avEditor(); } return;
+    case "sandbox": {
+      closeModal(); S.mode = "sandbox";
+      const sand = store.get("sand." + t.dataset.code);
+      if (sand) return startPlay(t.dataset.code, sand);
+      S.pack = await loadPack(t.dataset.code); S.view = "intro"; return render();
+    }
+    case "review": { closeModal(); const rec = store.get("rec." + t.dataset.code); S.pack = await loadPack(t.dataset.code); S.game = rec.game; S.mode = "live"; S.npcs = S.pack.npcs.map((n) => E.simulateNPC(S.pack, n)); S.view = "debrief"; return render(); }
+    case "sel": S.sel = t.dataset.id; S.qty = ""; S.side = "buy"; if (S.tab === "news" || S.tab === "dash") S.tab = "chart"; if (window.innerWidth < 768) { S.m = "main"; $(".desk").dataset.m = "main"; document.querySelectorAll(".mtabs button").forEach((b) => b.setAttribute("aria-selected", b.dataset.v === "main")); } renderQuotes(); renderMain(); return;
+    case "tab": S.tab = v; return renderMain();
+    case "mtab": S.m = v; $(".desk").dataset.m = v; document.querySelectorAll(".mtabs button").forEach((b) => b.setAttribute("aria-selected", b.dataset.v === v)); window.scrollTo(0, 0); return;
+    case "judge": g().judgments[`${g().i}-${t.dataset.j}`] = v; saveRun(); return renderMain();
+    case "side": S.side = v; S.qty = ""; return renderMain();
+    case "quick": {
+      const x = E.product(S.pack, S.sel);
+      const add = t.dataset.add === "1";
+      const val = +v;
+      S.qty = String(add ? (parseFloat(S.qty) || 0) + val : E.fractional(x) && S.side === "sell" ? +val.toFixed(4) : Math.round(val));
+      const qi = $("#qty"); if (qi) qi.value = S.qty; return updateEst();
+    }
+    case "addorder": {
+      const x = E.product(S.pack, S.sel); let q = orderQty(x);
+      if (!E.fractional(x)) q = Math.floor(q);
+      if (!(q > 0)) return showToast(`<b>請輸入數量</b>${S.side === "buy" && E.fractional(x) ? "這類商品以金額下單。" : "股票以股數下單。"}`);
+      const ex = S.basket.find((o) => o.id === x.id && o.side === S.side);
+      if (ex) ex.qty += q; else S.basket.push({ id: x.id, side: S.side, qty: q });
+      S.qty = ""; saveRun(); renderBasket(); renderMain();
+      if (window.innerWidth < 768) showToast(`<b>已加入委託籃</b>${esc(x.alias)}，到「下單」分頁送出。`);
+      return;
+    }
+    case "rmorder": S.basket = S.basket.filter((o) => !(o.id === t.dataset.id && o.side === t.dataset.side)); saveRun(); return renderBasket();
+    case "tag": S.reasonTag = v; document.querySelectorAll("#tags button").forEach((x) => x.setAttribute("aria-pressed", x.dataset.v === v)); saveRun(); return updateSubmit();
+    case "submit": return doSubmit(false);
+    case "continue": closeModal(); if (g().done) { S.view = "reveal"; return render(); } beginRound(); S.tab = "news"; return render();
+    case "passbook": return modal(`<h2>存摺明細</h2>${passbookTable(g())}<div style="text-align:right"><button class="btn" data-act="closem">關閉</button></div>`);
+    case "closem": return closeModal();
+    case "flip": S.flipped.add(t.dataset.id); t.classList.add("on"); { const b = $('[data-act="torank"]'); if (b) b.disabled = S.flipped.size < S.pack.products.length; } return;
+    case "flipall": S.pack.products.forEach((x, k) => setTimeout(() => { S.flipped.add(x.id); const el = document.querySelector(`.flip[data-id="${x.id}"]`); el?.classList.add("on"); if (S.flipped.size === S.pack.products.length) $('[data-act="torank"]').disabled = false; }, k * 120)); return;
+    case "year": S.yearShown = true; return render();
+    case "torank": S.view = "rank"; S.rankShown = 0; return render();
+    case "nextrank": S.rankShown++; return viewRank();
+    case "rankby": S.rankBy = v; return viewRank();
+    case "todebrief": S.view = "debrief"; return render();
+  }
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#overlay") && !$('[data-act="continue"]')) closeModal(); });
+
+document.body.insertAdjacentHTML("afterbegin", AVCLIP);
+await loadIndex();
+render();
