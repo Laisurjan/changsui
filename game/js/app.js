@@ -777,6 +777,7 @@ function showSettle(r0, rep, auto) {
   countUp($("#spct"), 0, rep.pct, (v) => pct(v), 1200);
   countUp($("#stot"), rep.before, rep.after, (v) => money(v), 1200);
   S.fresh = true;
+  const md_ = $(".modal"); if (md_) { md_.scrollTop = 0; requestAnimationFrame(() => { md_.scrollTop = 0; }); }
 }
 
 function finishRun() {
