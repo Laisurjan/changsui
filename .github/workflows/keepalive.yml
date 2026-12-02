@@ -1,0 +1,58 @@
+# Supabase free 方案的專案閒置約一週會被自動暫停（115/12/2 發生過，學生端整個打不開）。
+# 每天連一次資料庫與伺服器函式，讓專案保持運作；連不上時這個工作會失敗，GitHub 會寄信通知。
+# 注意：repo 連續 60 天沒有任何 commit，GitHub 會自動停用排程，需到 Actions 頁面按 Enable 重新啟用。
+name: keepalive
+
+on:
+  schedule:
+    - cron: "17 22 * * *" # 每天台灣時間 06:17
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: game/js/config.js
+          sparse-checkout-cone-mode: false
+
+      - name: 連一次後端
+        run: |
+          set -u
+          URL=$(grep -oE 'https://[a-z0-9]+\.supabase\.co' game/js/config.js | head -1)
+          KEY=$(grep -oE 'eyJ[A-Za-z0-9_.-]+' game/js/config.js | head -1)
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then
+            echo "::error::config.js 裡找不到 Supabase 網址或 anon key"
+            exit 1
+          fi
+
+          # 1. 資料庫：讀公開檢視 sessions_public（真的會查到資料庫）
+          db=000
+          for i in 1 2 3; do
+            db=$(curl -s -m 30 -o /dev/null -w '%{http_code}' \
+              "$URL/rest/v1/sessions_public?select=id&limit=1" \
+              -H "apikey: $KEY" -H "Authorization: Bearer $KEY" || true)
+            [ "$db" = "200" ] && break
+            sleep 20
+          done
+          echo "資料庫 HTTP $db"
+
+          # 2. 伺服器函式：未登入呼叫 state，預期回 401「請先登入」＝函式活著
+          fn=$(curl -s -m 30 -o /dev/null -w '%{http_code}' -X POST "$URL/functions/v1/api" \
+            -H "apikey: $KEY" -H "Authorization: Bearer $KEY" \
+            -H "Content-Type: application/json" -d '{"action":"state"}' || true)
+          echo "伺服器函式 HTTP $fn"
+
+          if [ "$db" != "200" ]; then
+            echo "::error::資料庫連不上（HTTP $db）。專案可能被暫停，請到 https://supabase.com/dashboard/project/bnbjixpgvtnkbyfdiuij 按 Restore project"
+            exit 1
+          fi
+          if [ "$fn" != "401" ] && [ "$fn" != "200" ]; then
+            echo "::error::伺服器函式回應異常（HTTP $fn）"
+            exit 1
+          fi
