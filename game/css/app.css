@@ -244,6 +244,7 @@ input,textarea,select{font:inherit;color:var(--ink);font-weight:600}
   border-bottom:2.5px dashed rgba(255,255,255,.45);
   text-shadow:0 2px 6px rgba(0,0,0,.32);
 }
+.scen:has(.st) .yr{padding-top:44px}
 /* 票券左右圓弧缺口 */
 .scen .yr::before,.scen .yr::after{
   content:"";position:absolute;bottom:-9px;width:16px;height:16px;border-radius:50%;
@@ -667,7 +668,7 @@ textarea:focus{border-color:var(--brand);background:var(--surface);outline:none}
 }
 .flipgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}
 .flip{
-  appearance:none;border:0;padding:0;background:none;perspective:1000px;height:188px;text-align:left;
+  appearance:none;border:0;padding:0;background:none;perspective:1000px;height:214px;text-align:left;
   transition:transform .16s ease;
 }
 .flip:not(.on):hover{transform:translateY(-4px)}
@@ -691,14 +692,15 @@ textarea:focus{border-color:var(--brand);background:var(--surface);outline:none}
   background:linear-gradient(180deg,color-mix(in srgb,var(--gold) 9%,var(--surface)),var(--surface));
   border-color:var(--ink);border-top:5px solid var(--seal);
   box-shadow:var(--shadow-sm);
+  padding:12px 14px;gap:3px;overflow-y:auto;
   transform:rotateY(180deg);visibility:hidden;transition:visibility 0s .35s;
 }
 .flip.on .back{visibility:visible}
 .flip .front b{font-family:var(--font-display);font-weight:400;font-size:22px;line-height:1.25}
 .flip .front small{opacity:.86;font-weight:700}
-.flip .back b{font-family:var(--font-serif);font-weight:900;font-size:18px;color:var(--ink)}
-.flip .back .tk{font-family:var(--font-data);color:var(--muted);font-size:13px}
-.flip .back .fate{font-size:13px;line-height:1.48;color:var(--ink)}
+.flip .back b{font-family:var(--font-serif);font-weight:900;font-size:17.5px;color:var(--ink)}
+.flip .back .tk{font-family:var(--font-data);color:var(--muted);font-size:12.5px}
+.flip .back .fate{font-size:12.5px;line-height:1.45;color:var(--ink)}
 .flip .back .r{font-family:var(--font-data);font-size:17px;font-weight:400}
 .yearreveal{
   font-family:var(--font-data);font-size:clamp(48px,8.5vw,94px);line-height:1;
@@ -780,7 +782,10 @@ textarea:focus{border-color:var(--brand);background:var(--surface);outline:none}
   .desk[data-m="quotes"] > :not(.c-quotes),.desk[data-m="main"] > :not(.c-main),.desk[data-m="order"] > :not(.c-order){display:none}
   .desk .c-quotes .qlist{display:block}
   .suibar{bottom:54px}
-  .suibar svg{width:54px;height:auto}
+  .suibar svg{width:50px;height:auto}
+  .suibar .wrap{gap:10px;padding-block:5px}
+  .suibar .bubble{padding:6px 10px;gap:2px}
+  .suibar .bubble p{font-size:13.5px;line-height:1.45}
   .desk .c-quotes{position:static;max-height:none;overflow:visible;grid-row:auto}
   .desk .c-main,.desk .c-order{grid-column:auto}
   .desk .c-order{grid-template-columns:minmax(0,1fr)}
@@ -959,15 +964,16 @@ textarea:focus{border-color:var(--brand);background:var(--surface);outline:none}
 .blist li:nth-child(1) .pos{color:var(--gold)}
 .blist .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .blist .nm small,.slist .nm small{font-size:11.5px;color:var(--muted);margin-left:6px;font-weight:700}
-.blist .bar{height:11px;border-radius:999px;background:var(--surface2);border:1px solid var(--line);overflow:hidden}
+.blist .bar{display:block;height:12px;border-radius:999px;background:var(--surface2);border:1px solid var(--line);overflow:hidden}
 .blist .bar i{
   display:block;height:100%;width:var(--w);border-radius:999px;
-  background:linear-gradient(90deg,var(--brand),color-mix(in srgb,var(--brand) 65%,var(--gold)));
-  transform-origin:left;animation:grow .9s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--d,0s) + .2s);
+  background-color:var(--brand);
+  background-image:linear-gradient(90deg,var(--brand),var(--gold));
+  transform-origin:left;animation:grow .9s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--d,0s) + .15s);
 }
-.blist .bar i.neg{background:linear-gradient(90deg,var(--down),color-mix(in srgb,var(--down) 70%,#000))}
+.blist .bar i.neg{background-color:var(--down);background-image:linear-gradient(90deg,var(--down),#0d6b3d)}
 .blist .v{text-align:right;font-size:17px}
-@keyframes grow{from{transform:scaleX(0)}}
+@keyframes grow{from{transform:scaleX(.001)}to{transform:scaleX(1)}}
 @keyframes fadein{from{opacity:0;transform:translateY(6px)}}
 
 /* ---------- 動態：電光跑馬燈、行情閃動、走勢線 ---------- */

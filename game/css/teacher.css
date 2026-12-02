@@ -100,6 +100,7 @@ table.t td.n{text-align:right;font-family:var(--font-data);font-size:15.5px}
   overflow:auto;padding:34px 52px;display:grid;gap:26px;align-content:start;
   font-size:26px;line-height:1.5;
 }
+.proj > .row{padding-right:148px}
 .proj h1{font-size:clamp(38px,4.2vw,56px);color:var(--brand);letter-spacing:.03em}
 .proj .ptime{
   font-family:var(--font-data);font-size:min(20vw,196px);line-height:1;text-align:center;
