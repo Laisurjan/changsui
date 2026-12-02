@@ -33,3 +33,19 @@ table.t td.n{text-align:right;font-family:var(--font-data)}
 .proj .pstat{display:flex;gap:40px;flex-wrap:wrap;font-size:30px}
 .proj .pstat b{font-family:var(--font-data);font-size:56px;display:block}
 .proj .close{position:fixed;top:12px;right:12px;font-size:16px}
+
+/* 班級管理：加入連結、虛擬學生、刪除 */
+.seat.bot{border-style:dashed;font-family:var(--font-body);font-size:13px;color:var(--muted)}
+.btn.danger{color:var(--seal);border-color:var(--seal)}
+.dangerbox{border:2px solid var(--seal);border-radius:10px;padding:12px 14px;background:color-mix(in srgb,var(--seal) 8%,var(--surface))}
+.joinbox{display:flex;gap:16px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--surface2)}
+.qr{background:#fff;border-radius:10px;padding:6px;line-height:0;flex:none}
+.joinbox .qr{width:132px}
+.qr svg{width:100%;height:auto;display:block}
+.joinurl{font-family:var(--font-data);word-break:break-all;font-size:14px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:4px 10px}
+.proj.join{justify-items:center;text-align:center}
+.joinbig{display:flex;gap:48px;align-items:center;justify-content:center;flex-wrap:wrap}
+.joinbig .qr{width:min(44vh,40vw)}
+.joinbig ol{text-align:left;font-size:34px;display:grid;gap:18px;margin:0;padding-left:1.3em;font-family:var(--font-display)}
+.joinbig small{font-size:22px;color:var(--muted)}
+.proj.join .joinurl{font-size:26px;padding:8px 18px}

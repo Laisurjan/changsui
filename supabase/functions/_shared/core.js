@@ -92,11 +92,12 @@ export const publicState = (st) => st;
 
 // ---------- 收盤 ----------
 // states: { studentId: game }；回傳 { states, reports }
-export function closeRound(pack, states, settings = {}) {
+// bots: { studentId: 風格 }，虛擬學生在這裡由伺服器替他下單
+export function closeRound(pack, states, settings = {}, bots = {}) {
   const out = {}, reports = {};
   for (const [sid, st0] of Object.entries(states)) {
     let st = st0;
-    if (!st.submits.some((s) => s.i === st.i)) st = E.submit(pack, st, [], { auto: true, cryptoCap: settings.cryptoCap ?? 10 });
+    if (!st.submits.some((s) => s.i === st.i)) st = bots[sid] ? E.botSubmit(pack, st, bots[sid]) : E.submit(pack, st, [], { auto: true, cryptoCap: settings.cryptoCap ?? 10 });
     const { state, report } = E.advance(pack, st);
     out[sid] = state;
     reports[sid] = report;
@@ -104,19 +105,46 @@ export function closeRound(pack, states, settings = {}) {
   return { states: out, reports };
 }
 
+// ---------- 每回合名次（收盤後給學生看的即時榜）----------
+// players: [{id, name, avatar, bot}]；prev／next: 收盤前後的狀態。依總資產排序，名次只算真人。
+// 回傳 { studentId: {rank, n, delta, top:[{name, avatar, cum, bot, me}]} }；只含名字與報酬率，不洩漏任何未來資訊
+export function standings(pack, players, prev, next) {
+  const order = (states) => {
+    const list = players.filter((x) => states[x.id]).map((x) => ({ ...x, value: E.metrics(pack, states[x.id]).value })).sort((a, b) => b.value - a.value);
+    let k = 0;
+    const rank = {};
+    for (const x of list) if (!x.bot) rank[x.id] = ++k;
+    return { list, rank, n: k };
+  };
+  const a = order(prev), b = order(next);
+  const out = {};
+  for (const x of players) {
+    if (x.bot || !b.rank[x.id]) continue;
+    const mine = b.list.findIndex((y) => y.id === x.id);
+    // 前五名，加上自己前後各一位
+    const idx = [...new Set([0, 1, 2, 3, 4, mine - 1, mine, mine + 1])].filter((k) => k >= 0 && k < b.list.length).sort((p, q) => p - q);
+    out[x.id] = {
+      rank: b.rank[x.id], n: b.n, delta: a.rank[x.id] ? a.rank[x.id] - b.rank[x.id] : 0,
+      top: idx.map((k) => { const y = b.list[k]; return { name: y.name, avatar: y.avatar || null, bot: !!y.bot, rank: y.bot ? null : b.rank[y.id], cum: (y.value / pack.capital - 1) * 100, me: y.id === x.id }; }),
+    };
+  }
+  return out;
+}
+
 // ---------- 揭曉排名 ----------
-// players: [{id, name, avatar, state}]；回傳依穩健分排序的全班＋NPC 名單與每人的徽章
+// players: [{id, name, avatar, state, bot}]；回傳依穩健分排序的全班＋虛擬學生＋NPC 名單與每人的徽章
+// 名次與積分只算真人：虛擬學生（bot）與當年的人（npc）都上榜但不占名次
 export function ranking(pack, players) {
   const npcs = pack.npcs.map((n) => E.simulateNPC(pack, n));
   const rows = [
-    ...players.map((pl) => ({ id: pl.id, name: pl.name, avatar: pl.avatar, npc: false, ...E.metrics(pack, pl.state), judge: E.judgeScore(pack, pl.state) })),
+    ...players.map((pl) => ({ id: pl.id, name: pl.name, avatar: pl.avatar, npc: false, ...(pl.bot ? { bot: pl.bot } : {}), ...E.metrics(pack, pl.state), judge: E.judgeScore(pack, pl.state) })),
     ...npcs.map((r) => ({ id: "npc-" + r.npc.id, name: r.npc.name, desc: r.npc.desc, type: r.npc.type, npc: true, value: r.value, cum: r.cum, mdd: r.mdd, steady: r.steady, values: r.state.values })),
   ];
   rows.sort((a, b) => b.steady - a.steady);
   let k = 0;
-  for (const r of rows) if (!r.npc) r.rank = ++k; // 名次只算真人，NPC 顯示在榜上但不占名次
-  for (const r of rows) if (!r.npc) r.points = E.POINTS[r.rank - 1] || 0;
-  const badges = Object.fromEntries(players.map((pl) => [pl.id, E.badges(pack, pl.state, npcs)]));
+  for (const r of rows) if (!r.npc && !r.bot) r.rank = ++k;
+  for (const r of rows) if (!r.npc && !r.bot) r.points = E.POINTS[r.rank - 1] || 0;
+  const badges = Object.fromEntries(players.filter((pl) => !pl.bot).map((pl) => [pl.id, E.badges(pack, pl.state, npcs)]));
   return { rows, badges };
 }
 

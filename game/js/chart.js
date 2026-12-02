@@ -58,8 +58,8 @@ export function lineChart({ series, x0, x1, fogFrom = null, hideDates = false, m
       d += `${pen ? "L" : "M"}${X(p.t).toFixed(1)} ${Y(p.y).toFixed(1)}`;
       pen = true; last = p;
     }
-    lines += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width || 2.2}" stroke-linejoin="round" stroke-linecap="round" ${s.dash ? `stroke-dasharray="${s.dash}"` : ""}><title>${esc(s.name)}</title></path>`;
-    if (last && s.dot !== false) lines += `<circle cx="${X(last.t)}" cy="${Y(last.y)}" r="3.6" fill="${s.color}"/>`;
+    lines += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width || 2.2}" stroke-linejoin="round" stroke-linecap="round" ${s.dash ? `stroke-dasharray="${s.dash}"` : `class="draw" pathLength="1"`}><title>${esc(s.name)}</title></path>`;
+    if (last && s.dot !== false) lines += `<circle class="tip" cx="${X(last.t)}" cy="${Y(last.y)}" r="3.6" fill="${s.color}"/>`;
   }
   let mk = "";
   for (const m of marks) mk += `<line x1="${X(m.t)}" x2="${X(m.t)}" y1="${T}" y2="${height - B}" class="mark"/><text x="${X(m.t) + 3}" y="${T + 11}" class="mk">${esc(m.label)}</text>`;

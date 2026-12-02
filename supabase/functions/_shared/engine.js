@@ -273,6 +273,66 @@ export function simulateNPC(pack, npc) {
   return { npc, state: st, ...metrics(pack, st) };
 }
 
+// ---- 虛擬學生（老師在名單加入、可選理財風格）----
+// 和真人一樣逐回合下單，只用「到今天為止」的價格；不碰陷阱商品與高波動資產。
+export const BOT_STYLES = {
+  dca: { name: "定期定額", desc: "每回合固定拿一筆錢買基金，不看新聞" },
+  spread: { name: "分散配置", desc: "股票、基金、債券、避險各放一些，之後不動" },
+  safe: { name: "保守存錢", desc: "大部分留現金和債券，只買一點基金" },
+  chase: { name: "追高", desc: "上回合哪兩檔漲最多，就全部換過去" },
+  dip: { name: "逢低買進", desc: "每回合撿上回合跌最多的兩檔" },
+  allin: { name: "重押一檔", desc: "開局就把錢全押在一檔股票，抱到最後" },
+};
+function buyOrder(pack, id, amount, i) {
+  const p = product(pack, id);
+  const px = p && price(pack, p, i);
+  if (!px || !(amount > 0)) return [];
+  const est = feeFor(pack, p, "buy", amount, i, Math.max(1, Math.floor(amount / px)));
+  let qty = (amount - est.fee - 1) / px;
+  if (!fractional(p)) qty = Math.floor(qty);
+  return qty > 0 ? [{ id, side: "buy", qty }] : [];
+}
+// 上一個時間點到現在的漲跌（開局時用開局前最後一筆歷史價）
+function lastRet(pack, p, i) {
+  const a = at(pack, i);
+  if (a < 1 || p.px[a - 1] == null) return null;
+  const prev = p.px[a - 1] * (isLocal(pack, p) ? 1 : pack.fx[p.currency][a - 1]);
+  const now = price(pack, p, i);
+  return prev > 0 && now != null ? now / prev - 1 : null;
+}
+export function botOrders(pack, st, style) {
+  const i = st.i;
+  const ok = pack.products.filter((p) => !["trap", "crypto"].includes(p.category) && price(pack, p, i) > 0);
+  const cat = (c) => ok.filter((p) => p.category === c);
+  const split = (list, amount) => list.flatMap((p) => buyOrder(pack, p.id, amount / list.length, i));
+  const funds = cat("fund").length ? cat("fund") : cat("stock");
+  const sellAll = () => Object.entries(st.hold).filter(([id]) => price(pack, product(pack, id), i) > 0).map(([id, q]) => ({ id, side: "sell", qty: q }));
+  const ranked = ok.map((p) => ({ p, r: lastRet(pack, p, i) })).filter((x) => x.r != null).sort((a, b) => b.r - a.r);
+  if (style === "dca") return split(funds.slice(0, 2), Math.min(st.cash, pack.capital / ROUNDS));
+  if (style === "spread" && i === 0) return [["stock", 0.35], ["fund", 0.3], ["bond", 0.2], ["hedge", 0.1]].flatMap(([c, w]) => split(cat(c).slice(0, 4), pack.capital * w));
+  if (style === "safe" && i === 0) return [...split(cat("bond").slice(0, 2), pack.capital * 0.3), ...split(funds.slice(0, 1), pack.capital * 0.1)];
+  if (style === "allin" && i === 0) { const s = cat("stock").map((p) => ({ p, r: lastRet(pack, p, i) ?? 0 })).sort((a, b) => b.r - a.r)[0]; return s ? buyOrder(pack, s.p.id, st.cash * 0.98, i) : []; }
+  if (style === "chase" && ranked.length >= 2) {
+    const top = ranked.slice(0, 2).map((x) => x.p.id);
+    if (Object.keys(st.hold).length && Object.keys(st.hold).every((id) => top.includes(id))) return [];
+    const total = totalValue(pack, st, i);
+    return [...sellAll(), ...top.flatMap((id) => buyOrder(pack, id, total * 0.46, i))];
+  }
+  if (style === "dip" && ranked.length >= 2) return split(ranked.slice(-2).map((x) => x.p), st.cash * 0.3);
+  return [];
+}
+// 替虛擬學生送出本回合；現金不足時逐步縮量，真的不行就觀望
+export function botSubmit(pack, st, style) {
+  let orders = botOrders(pack, st, style);
+  const shrink = (o) => { const f = fractional(product(pack, o.id)); return { ...o, qty: f ? o.qty * 0.9 : Math.floor(o.qty * 0.9) }; };
+  for (let t = 0; t < 10 && orders.length; t++) {
+    if (preview(pack, st, orders, { trapAnswers: st.trapAnswers, cryptoCap: 100 }).ok) break;
+    orders = orders.map((o) => (o.side === "buy" ? shrink(o) : o)).filter((o) => o.qty > 0);
+  }
+  if (!preview(pack, st, orders, { trapAnswers: st.trapAnswers, cryptoCap: 100 }).ok) orders = [];
+  return submit(pack, st, orders, { reason: BOT_STYLES[style]?.desc || "", cryptoCap: 100 });
+}
+
 // ---- 行為徽章（系統判定）----
 export const BADGES = {
   calm: { name: "冷靜的手", desc: "跌最深的那一回合，沒有賣出任何部位" },

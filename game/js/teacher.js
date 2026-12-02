@@ -1,6 +1,6 @@
 // 花商投資教室 2.0 老師控制台：班級與名單、劇本資料、開場次、課堂控制（倒數、號外、收盤、投影）、開榜、匯出、學期總榜
 import { CONFIG } from "./config.js";
-import { BADGES, TEACHER_BADGES } from "./engine.js";
+import { BADGES, TEACHER_BADGES, BOT_STYLES } from "./engine.js";
 import { avatar, AVCLIP } from "./art.js";
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -15,7 +15,10 @@ const CAT = { stock: "股票", fund: "基金", bond: "債券", hedge: "避險", 
 const CATC = { stock: "var(--c1)", fund: "var(--c3)", bond: "var(--c5)", hedge: "var(--c4)", trap: "var(--seal)", crypto: "var(--c6)", cash: "var(--c7)" };
 const NPCAV = { dca: { skin: 0, hair: 4, hc: 0, acc: 1, bg: 2, shirt: 0 }, allin: { skin: 1, hair: 0, hc: 3, acc: 2, bg: 1, shirt: 2 }, cash: { skin: 3, hair: 2, hc: 4, acc: 1, bg: 3, shirt: 3 }, scam: { skin: 2, hair: 1, hc: 1, acc: 0, bg: 5, shirt: 1 } };
 
-const T = { tab: "session", ov: null, classId: store.get("classId"), sessionId: store.get("sessionId"), sess: null, students: null, proj: false, ask: "", semester: null, msg: "" };
+const joinUrl = (code) => `${location.origin}${location.pathname.replace(/[^/]*$/, "")}?c=${code}`;
+const qrSvg = (text, cell = 6) => { try { const q = qrcode(0, "M"); q.addData(text); q.make(); return q.createSvgTag({ cellSize: cell, margin: 2, scalable: true }); } catch { return ""; } };
+
+const T = { edit: null, tab: "session", ov: null, classId: store.get("classId"), sessionId: store.get("sessionId"), sess: null, students: null, proj: false, ask: "", semester: null, msg: "" };
 let refreshId = 0, tickId = 0;
 
 // ---------- 登入（Supabase Auth，密碼由老師自己輸入） ----------
@@ -114,7 +117,8 @@ function drawControl() {
   if (T.proj) return drawProjector();
   const { session: s, meta, pack: p, prep, roster, stats } = T.sess;
   const el = $("#tm");
-  const sub = roster.filter((r) => r.submitted).length;
+  const real = roster.filter((x) => !x.bot), nbot = roster.length - real.length;
+  const sub = real.filter((r) => r.submitted).length;
   const r = s.status === "running" ? p.rounds[s.round] : null;
   const head = `<div class="row" style="justify-content:space-between"><div><button class="btn ghost sm" data-a="back">← 場次列表</button> <b style="font-size:20px;margin-left:8px">${esc(meta.title)}</b> <span class="muted">${esc(meta.period)}</span></div>
     <div class="row"><button class="btn ghost sm" data-a="proj">投影模式</button>${s.status !== "running" ? `<button class="btn ghost sm" data-a="export">匯出 CSV</button>` : ""}<button class="btn ghost sm" data-a="delSession">${T.ask === "del" ? `<span class="danger-ask">確定刪除這個場次？</span>` : "刪除場次"}</button></div></div>`;
@@ -126,10 +130,10 @@ function drawControl() {
         <button class="btn" data-a="timer" data-v="${s.settings.timer || 240}">開始倒數 ${Math.round((s.settings.timer || 240) / 60)} 分</button>
         <button class="btn ghost" data-a="timer" data-v="60">+60 秒</button>
         <button class="btn ghost" data-a="timer" data-v="0">停止倒數</button></div>
-      <div class="row"><b style="font-size:20px">已送出 ${sub}／${roster.length}</b>${r.extra ? `<button class="btn ghost" data-a="extra" ${s.extra_at ? "disabled" : ""}>${s.extra_at ? "號外已推送" : "推送號外"}</button>` : ""}
+      <div class="row"><b style="font-size:20px">已送出 ${sub}／${real.length}</b>${r.extra ? `<button class="btn ghost" data-a="extra" ${s.extra_at ? "disabled" : ""}>${s.extra_at ? "號外已推送" : "推送號外"}</button>` : ""}
         <button class="btn seal" data-a="close" style="margin-left:auto">${T.ask === "close" ? "再按一次確定收盤" : s.round === 7 ? "最後收盤・揭曉" : "收盤，進入下一回合"}</button></div>
-      <div class="seats">${roster.map((x) => `<span class="seat ${x.submitted ? "ok" : ""} ${x.joined ? "" : "off"}" title="${esc(x.nickname)}">${x.seat}</span>`).join("")}</div>
-      <p class="muted small">藍色＝已送出；灰色淡＝還沒登入。收盤時沒送出的人視為觀望。</p>
+      <div class="seats">${real.map((x) => `<span class="seat ${x.submitted ? "ok" : ""} ${x.joined ? "" : "off"}" title="${esc(x.nickname)}">${x.seat}</span>`).join("")}${roster.filter((x) => x.bot).map((x) => `<span class="seat bot" title="${esc(BOT_STYLES[x.bot]?.desc || "")}">${esc(x.nickname)}</span>`).join("")}</div>
+      <p class="muted small">藍色＝已送出；灰色淡＝還沒登入。收盤時沒送出的人視為觀望。${nbot ? `虛線框是 ${nbot} 位虛擬學生，收盤時自動下單。` : ""}</p>
     </section>
     <section class="card" style="display:grid;gap:10px"><h2>備課：本回合新聞類型（只有老師看得到）</h2>
       <ul class="news">${r.news.map((n, j) => `<li><div class="src"><span class="tag ${prep.news[j]}">${prep.news[j] === "signal" ? "訊號" : prep.news[j] === "scam" ? "詐騙" : "雜訊"}</span><span>${esc(n.src)}</span></div><div>${esc(n.t)}</div></li>`).join("")}</ul>
@@ -137,7 +141,7 @@ function drawControl() {
       <div class="quotebox"><p>穗穗開場：${esc(r.sui.before)}</p></div>
     </section></div>
     ${stats ? statsBlock(stats) : ""}
-    <section class="card"><h2>學生理由（本回合已送出者）</h2><table class="t"><thead><tr><th>座號</th><th>暱稱</th><th>理由</th><th>累積</th></tr></thead><tbody>${roster.filter((x) => x.submitted).map((x) => `<tr><td>${x.seat}</td><td>${esc(x.nickname)}</td><td>${esc(x.reason)}</td><td class="n">${x.cum != null ? x.cum.toFixed(1) + "%" : ""}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">還沒有人送出</td></tr>`}</tbody></table></section>`;
+    <section class="card"><h2>學生理由（本回合已送出者）</h2><table class="t"><thead><tr><th>座號</th><th>暱稱</th><th>理由</th><th>累積</th></tr></thead><tbody>${real.filter((x) => x.submitted).map((x) => `<tr><td>${x.seat}</td><td>${esc(x.nickname)}</td><td>${esc(x.reason)}</td><td class="n">${x.cum != null ? x.cum.toFixed(1) + "%" : ""}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">還沒有人送出</td></tr>`}</tbody></table></section>`;
   tick();
 }
 
@@ -153,11 +157,11 @@ function rankingBlock() {
   const { session: s, roster } = T.sess;
   const rows = s.ranking?.rows || [];
   const by = Object.fromEntries(roster.map((x) => [x.id, x]));
-  return `<section class="card scroll"><h2>開榜（穩健分排序，當年的人不占名次）</h2><table class="t"><thead><tr><th>名次</th><th>投資人</th><th>累積</th><th>回撤</th><th>穩健分</th><th>積分</th><th>徽章</th><th>老師頒發</th></tr></thead><tbody>
-    ${rows.map((r) => { const x = by[r.id]; return `<tr><td class="n">${r.npc ? "－" : r.rank}</td><td><span class="person">${avatar(r.npc ? NPCAV[r.type] || NPCAV.dca : r.avatar || NPCAV.dca, 30)}<span><b>${esc(r.name)}</b>${r.npc ? `<br><span class="muted small">${esc(r.desc)}</span>` : x ? `<br><span class="muted small">${x.seat} 號</span>` : ""}</span></span></td>
-      <td class="n">${r.cum.toFixed(1)}%</td><td class="n">${r.mdd.toFixed(1)}%</td><td class="n"><b>${r.steady.toFixed(1)}</b></td><td class="n">${r.npc ? "" : r.points}</td>
-      <td>${x ? (x.badges || []).map((b) => BADGES[b]?.name || b).join("、") : ""}</td>
-      <td>${x ? Object.entries(TEACHER_BADGES).map(([k, v]) => `<label style="white-space:nowrap;margin-right:8px"><input type="checkbox" data-badge="${k}" data-sid="${r.id}" ${x.teacher_badges.includes(k) ? "checked" : ""}> ${v.name}</label>`).join("") : ""}</td></tr>`; }).join("")}
+  return `<section class="card scroll"><h2>開榜（穩健分排序，當年的人與虛擬學生不占名次）</h2><table class="t"><thead><tr><th>名次</th><th>投資人</th><th>累積</th><th>回撤</th><th>穩健分</th><th>積分</th><th>徽章</th><th>老師頒發</th></tr></thead><tbody>
+    ${rows.map((r) => { const x = by[r.id]; return `<tr><td class="n">${r.npc || r.bot ? "－" : r.rank}</td><td><span class="person">${avatar(r.npc ? NPCAV[r.type] || NPCAV.dca : r.avatar || NPCAV.dca, 30)}<span><b>${esc(r.name)}</b>${r.npc ? `<br><span class="muted small">${esc(r.desc)}</span>` : r.bot ? `<br><span class="muted small">虛擬學生・${esc(BOT_STYLES[r.bot]?.name || r.bot)}</span>` : x ? `<br><span class="muted small">${x.seat} 號</span>` : ""}</span></span></td>
+      <td class="n">${r.cum.toFixed(1)}%</td><td class="n">${r.mdd.toFixed(1)}%</td><td class="n"><b>${r.steady.toFixed(1)}</b></td><td class="n">${r.npc || r.bot ? "" : r.points}</td>
+      <td>${x && !r.bot ? (x.badges || []).map((b) => BADGES[b]?.name || b).join("、") : ""}</td>
+      <td>${x && !r.bot ? Object.entries(TEACHER_BADGES).map(([k, v]) => `<label style="white-space:nowrap;margin-right:8px"><input type="checkbox" data-badge="${k}" data-sid="${r.id}" ${x.teacher_badges.includes(k) ? "checked" : ""}> ${v.name}</label>`).join("") : ""}</td></tr>`; }).join("")}
     </tbody></table></section>
     <section class="card"><h2>反思（學生寫完會即時出現）</h2><table class="t"><thead><tr><th>座號</th><th>暱稱</th><th>一句話快反思</th></tr></thead><tbody>${roster.filter((x) => x.reflection).map((x) => `<tr><td>${x.seat}</td><td>${esc(x.nickname)}</td><td>${esc(x.reflection)}</td></tr>`).join("") || `<tr><td colspan="3" class="muted">還沒有</td></tr>`}</tbody></table>
     <p class="muted small">覆盤週的長篇反思請用「匯出 CSV」查看。</p></section>`;
@@ -168,7 +172,8 @@ function drawProjector() {
   const { session: s, meta, pack: p, roster, stats } = T.sess;
   let box = $("#proj");
   if (!box) { box = document.createElement("div"); box.id = "proj"; box.className = "proj"; document.body.appendChild(box); }
-  const sub = roster.filter((r) => r.submitted).length;
+  const real = roster.filter((x) => !x.bot);
+  const sub = real.filter((r) => r.submitted).length;
   if (s.status !== "running") {
     box.innerHTML = `<button class="btn ghost close" data-a="proj">離開投影</button><h1>${esc(meta.title)}：揭曉</h1><p>請大家在自己的畫面翻牌、開榜。</p>${statsBlock(stats || { buyers: 0, sellers: 0, mix: {} })}`;
     return;
@@ -176,7 +181,7 @@ function drawProjector() {
   const r = p.rounds[s.round];
   const label = p.hidden_years ? `第 ${s.round + 1} 回合` : `第 ${s.round + 1} 回合・${esc(T.sess.prep.date)}`;
   box.innerHTML = `<button class="btn ghost close" data-a="proj">離開投影</button>
-    <div class="row" style="justify-content:space-between"><h1>${label}</h1><span style="font-size:32px">已送出 <b class="num" style="font-size:48px">${sub}</b>／${roster.length}</span></div>
+    <div class="row" style="justify-content:space-between"><h1>${label}</h1><span style="font-size:32px">已送出 <b class="num" style="font-size:48px">${sub}</b>／${real.length}</span></div>
     <div class="ptime" data-time>--:--</div>
     <ul class="pnews">${r.news.map((n) => `<li><small>${esc(n.src)}</small>${esc(n.t)}</li>`).join("")}${r.extra && s.extra_at ? `<li style="border-color:var(--seal)"><small style="color:var(--seal)">號外</small>${esc(r.extra.t)}</li>` : ""}</ul>
     ${stats ? `<div class="pstat"><span>上回合買進<b>${stats.buyers}</b></span><span>賣出<b>${stats.sellers}</b></span>${stats.mostBought ? `<span>最多人買<b style="font-size:36px">${esc(stats.mostBought)}</b></span>` : ""}</div>` : ""}`;
@@ -188,16 +193,28 @@ async function viewClass() {
   const el = $("#tm"), c = cls();
   const set = c?.settings || {};
   const sel = (k, opts) => `<span class="seg">${opts.map(([v, t]) => `<button aria-pressed="${set[k] === v}" data-a="cset" data-k="${k}" data-v='${JSON.stringify(v)}'>${t}</button>`).join("")}</span>`;
-  el.innerHTML = `<section class="card" style="display:grid;gap:10px"><h2>建立班級</h2><div class="row"><label class="field">班級名稱<input id="cname" placeholder="例：商三甲 彈性課程"></label><button class="btn" data-a="newClass">建立</button></div></section>
-  ${c ? `<section class="card" style="display:grid;gap:12px"><h2>${esc(c.name)}　<span class="muted">學生登入代碼：</span><span class="num" style="font-size:28px;color:var(--seal)">${c.code}</span></h2>
+  el.innerHTML = `<section class="card" style="display:grid;gap:10px"><h2>建立新班級</h2><div class="row"><label class="field">班級名稱<input id="cname" placeholder="例：商三甲 彈性課程"></label><button class="btn" data-a="newClass">建立</button></div></section>
+  ${c ? `<section class="card" style="display:grid;gap:14px">
+    <div class="row" style="justify-content:space-between"><h2>${T.ask === "rename" ? `<input id="rname" value="${esc(c.name)}" maxlength="40" style="font:inherit;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:4px 10px;width:min(20em,60vw)">` : esc(c.name)}</h2>
+      <div class="row">${T.ask === "rename" ? `<button class="btn sm" data-a="renameSave">儲存</button><button class="btn ghost sm" data-a="askOff">取消</button>` : `<button class="btn ghost sm" data-a="rename">改名</button><button class="btn ghost sm danger" data-a="delClass">刪除班級</button>`}</div></div>
+    ${T.ask === "delClass" ? `<div class="dangerbox"><b>刪除「${esc(c.name)}」會連同名單、所有場次與學生紀錄一起刪除，無法復原。</b><div class="row" style="margin-top:8px"><input id="delname" placeholder="輸入完整班級名稱確認" style="border:1px solid var(--seal);border-radius:8px;background:var(--bg);padding:8px 10px;width:min(20em,60vw)"><button class="btn seal sm" data-a="delClassGo">永久刪除</button><button class="btn ghost sm" data-a="askOff">取消</button></div></div>` : ""}
+    <div class="joinbox"><div class="qr">${qrSvg(joinUrl(c.code))}</div>
+      <div style="display:grid;gap:8px;min-width:0"><b>學生加入方式</b>
+        <span>掃 QR code 或打開連結 → 點自己的座號 → 第一次自己設 4 到 6 位數 PIN。不用發任何代碼。</span>
+        <code class="joinurl">${esc(joinUrl(c.code))}</code>
+        <div class="row"><button class="btn sm" data-a="projJoin">投影加入畫面</button><button class="btn ghost sm" data-a="copyJoin">複製連結</button><span class="muted small">手動輸入用的班級代碼：<b class="num" style="color:var(--seal);font-size:18px">${c.code}</b></span></div></div></div>
     <div>每回合倒數　${sel("timer", [[0, "不倒數"], [180, "3 分"], [240, "4 分"], [300, "5 分"]])}</div>
     <div>遊戲中顯示年份　${sel("showYears", [[false, "隱藏（建議）"], [true, "顯示"]])}</div>
     <div>高波動資產上限　${sel("cryptoCap", [[0, "0%"], [5, "5%"], [10, "10%"]])}　陷阱商品　${sel("trap", [[true, "開"], [false, "關"]])}</div>
     <p class="muted small">設定在「建立新場次」時套用，進行中的場次不受影響。</p></section>
-  <section class="card" style="display:grid;gap:10px"><h2>匯入名單</h2>
-    <p class="muted small">每行一位：<code>座號,暱稱</code> 或 <code>座號,暱稱,初始碼</code>。沒給初始碼會自動產生 6 位數字。暱稱可以留白讓學生自己取。已存在的座號會更新暱稱，初始碼不變。</p>
-    <textarea id="roster" style="min-height:140px" placeholder="1,小明&#10;2,&#10;3,阿華"></textarea>
-    <div class="row"><button class="btn" data-a="import">匯入</button><button class="btn ghost" data-a="genSeats">快速產生 1 到 N 號</button><input id="nseats" type="number" min="1" max="60" value="35" style="width:5em;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:6px"></div></section>
+  <section class="card" style="display:grid;gap:10px"><h2>加入學生</h2>
+    <p class="muted small">每行一位：<code>座號,暱稱</code>。暱稱可以留白讓學生自己取。已存在的座號只會更新暱稱。</p>
+    <textarea id="roster" style="min-height:110px" placeholder="1,小明&#10;2,&#10;3,阿華"></textarea>
+    <div class="row"><button class="btn" data-a="import">加入名單</button><button class="btn ghost" data-a="genSeats">快速產生 1 到 N 號</button><input id="nseats" type="number" min="1" max="60" value="35" style="width:5em;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:6px"></div></section>
+  <section class="card" style="display:grid;gap:10px"><h2>虛擬學生</h2>
+    <p class="muted small">由電腦依固定的理財風格下單，和全班一起上榜但不占名次、不拿積分。適合拿來對照：「什麼都不看的定期定額，贏過幾個人？」場次進行中才加入的，前面的回合視為全現金觀望。</p>
+    <div class="row"><label class="field">理財風格<select id="botStyle">${Object.entries(BOT_STYLES).map(([k, v]) => `<option value="${k}">${v.name}：${v.desc}</option>`).join("")}</select></label>
+      <label class="field">名字（選填，最多 8 字）<input id="botName" maxlength="8" placeholder="預設用風格名稱"></label><button class="btn" data-a="addBot">加入虛擬學生</button></div></section>
   <section class="card" id="rosterBox"><p class="muted">載入名單中…</p></section>` : ""}`;
   if (!c) return;
   try { T.students = (await api("t_students", { classId: c.id })).students; } catch (e) { return fail(e); }
@@ -205,8 +222,14 @@ async function viewClass() {
 }
 function drawRoster() {
   const box = $("#rosterBox"); if (!box) return;
-  box.innerHTML = `<div class="row" style="justify-content:space-between"><h2>名單（${T.students.length} 人）</h2><button class="btn ghost sm" data-a="print">列印初始碼小卡</button></div>
-    <table class="t"><thead><tr><th>座號</th><th>暱稱</th><th>初始碼</th><th>狀態</th><th></th></tr></thead><tbody>${T.students.map((x) => `<tr><td>${x.seat}</td><td>${esc(x.nickname)}</td><td class="num">${x.has_pin ? "（已設 PIN）" : x.init_code}</td><td>${x.locked ? `<span class="danger-ask">鎖定中</span>` : x.has_pin ? "已啟用" : "尚未登入"}</td><td><button class="btn ghost sm" data-a="resetPin" data-id="${x.id}">${T.ask === "reset:" + x.id ? "確定重設？" : "重設 PIN"}</button></td></tr>`).join("")}</tbody></table>`;
+  const real = T.students.filter((x) => !x.bot), bots = T.students.filter((x) => x.bot);
+  const act = (x) => T.ask === "delStu:" + x.id ? `<span class="danger-ask">連同他的遊戲紀錄一起刪除？</span> <button class="btn seal sm" data-a="delStuGo" data-id="${x.id}">刪除</button> <button class="btn ghost sm" data-a="askOffR">取消</button>` : T.edit === x.id ? `<button class="btn sm" data-a="saveStu" data-id="${x.id}">儲存</button> <button class="btn ghost sm" data-a="editOff">取消</button>` : `<button class="btn ghost sm" data-a="editStu" data-id="${x.id}">修改</button> ${x.bot ? "" : `<button class="btn ghost sm" data-a="resetPin" data-id="${x.id}">${T.ask === "reset:" + x.id ? "確定重設？" : "重設 PIN"}</button>`} <button class="btn ghost sm danger" data-a="delStu" data-id="${x.id}">刪除</button>`;
+  const inp = (id, v, w, extra = "") => `<input id="${id}" value="${esc(v)}" ${extra} style="width:${w};border:1px solid var(--brand);border-radius:6px;background:var(--bg);padding:3px 8px;font:inherit">`;
+  box.innerHTML = `<h2>名單（${real.length} 人${bots.length ? `＋${bots.length} 位虛擬學生` : ""}）</h2>
+    <div class="scroll"><table class="t"><thead><tr><th>座號</th><th>暱稱</th><th>狀態</th><th></th></tr></thead><tbody>
+    ${real.map((x) => `<tr><td>${T.edit === x.id ? inp("eSeat", x.seat, "4.5em", 'type="number" min="1" max="899"') : x.seat}</td><td>${T.edit === x.id ? inp("eNick", x.nickname, "9em", 'maxlength="8"') : esc(x.nickname)}</td><td>${x.locked ? `<span class="danger-ask">鎖定中（連錯 5 次）</span>` : x.has_pin ? "已設 PIN" : `<span class="muted">尚未登入</span>`}</td><td style="white-space:nowrap">${act(x)}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">還沒有學生，先在上面加入名單。</td></tr>`}
+    ${bots.map((x) => `<tr><td><span class="tag">虛擬</span></td><td>${T.edit === x.id ? inp("eNick", x.nickname, "9em", 'maxlength="8"') : esc(x.nickname)}</td><td><span class="muted">${esc(BOT_STYLES[x.bot]?.name || x.bot)}：${esc(BOT_STYLES[x.bot]?.desc || "")}</span></td><td style="white-space:nowrap">${act(x)}</td></tr>`).join("")}
+    </tbody></table></div>`;
 }
 
 // ---------- 劇本資料 ----------
@@ -266,21 +289,46 @@ document.addEventListener("click", async (e) => {
       case "cset": { const c = cls(); c.settings = { ...c.settings, [t.dataset.k]: JSON.parse(v) }; await api("t_classSettings", { classId: c.id, settings: c.settings }); return viewClass(); }
       case "genSeats": { const n = Math.min(60, Math.max(1, +$("#nseats").value || 0)); $("#roster").value = Array.from({ length: n }, (_, k) => `${k + 1},`).join("\n"); return; }
       case "import": {
-        const rows = $("#roster").value.split(/\r?\n/).map((l) => l.split(/[,，\t]/).map((x) => x.trim())).filter((x) => /^\d+$/.test(x[0])).map(([seat, nickname, init_code]) => ({ seat: +seat, nickname, init_code }));
+        const rows = $("#roster").value.split(/\r?\n/).map((l) => l.split(/[,，\t]/).map((x) => x.trim())).filter((x) => /^\d+$/.test(x[0])).map(([seat, nickname]) => ({ seat: +seat, nickname }));
         T.students = (await api("t_importStudents", { classId: T.classId, rows })).students; $("#roster").value = ""; return drawRoster();
       }
       case "resetPin": {
         if (T.ask !== "reset:" + t.dataset.id) { T.ask = "reset:" + t.dataset.id; return drawRoster(); }
-        T.ask = ""; const r = await api("t_resetPin", { studentId: t.dataset.id });
+        T.ask = ""; await api("t_resetPin", { studentId: t.dataset.id });
         T.students = (await api("t_students", { classId: T.classId })).students; drawRoster();
-        return alertBox(`新的初始碼：<b class="num" style="font-size:28px">${r.init_code}</b><br>請交給學生，第一次登入時會要求設定新 PIN。`);
+        return alertBox("已重設。請這位學生重新打開連結、點自己的座號，設定一組新的 PIN。");
       }
-      case "print": {
-        const c = cls();
-        const w = window.open("", "_blank");
-        w.document.write(`<!doctype html><meta charset="utf-8"><title>初始碼小卡</title><style>body{font-family:sans-serif}div{display:inline-block;width:30%;border:1px dashed #999;margin:4px;padding:8px;font-size:14px}b{font-size:22px}</style>${T.students.filter((x) => !x.has_pin).map((x) => `<div>花商投資教室<br>班級代碼 <b>${c.code}</b><br>座號 <b>${x.seat}</b>　初始碼 <b>${x.init_code}</b></div>`).join("")}`);
-        w.document.close(); w.print(); return;
+      case "askOff": T.ask = ""; return viewClass();
+      case "askOffR": T.ask = ""; return drawRoster();
+      case "rename": T.ask = "rename"; await viewClass(); $("#rname")?.focus(); return;
+      case "renameSave": { const name = $("#rname").value.trim(); if (!name) return; await api("t_renameClass", { classId: T.classId, name }); T.ask = ""; T.ov = await api("t_overview"); return render(); }
+      case "delClass": T.ask = "delClass"; await viewClass(); $("#delname")?.focus(); return;
+      case "delClassGo": {
+        await api("t_deleteClass", { classId: T.classId, confirm: $("#delname").value.trim() });
+        T.ask = ""; T.classId = null; T.sessionId = null; T.students = null; store.del("classId"); store.del("sessionId");
+        T.ov = await api("t_overview"); if (T.ov.classes[0]) T.classId = T.ov.classes[0].id; return render();
       }
+      case "copyJoin": { try { await navigator.clipboard.writeText(joinUrl(cls().code)); t.textContent = "已複製"; } catch { alertBox(esc(joinUrl(cls().code))); } return; }
+      case "projJoin": {
+        const c = cls(); $("#proj")?.remove();
+        const box = document.createElement("div"); box.id = "proj"; box.className = "proj join";
+        box.innerHTML = `<button class="btn ghost close" data-a="projJoinOff">關閉</button><h1>${esc(c.name)}・加入花商投資教室</h1>
+          <div class="joinbig"><div class="qr">${qrSvg(joinUrl(c.code), 10)}</div><ol><li>用手機或平板掃 QR code</li><li>點自己的座號</li><li>設定 4 到 6 位數字的 PIN<br><small>只有你知道，下次登入要用</small></li></ol></div>
+          <p class="joinurl">${esc(joinUrl(c.code))}</p>`;
+        document.body.appendChild(box); return;
+      }
+      case "projJoinOff": $("#proj")?.remove(); return;
+      case "addBot": { T.students = (await api("t_addBot", { classId: T.classId, style: $("#botStyle").value, name: $("#botName").value.trim() })).students; $("#botName").value = ""; return drawRoster(); }
+      case "editStu": T.edit = t.dataset.id; T.ask = ""; drawRoster(); $("#eNick")?.focus(); return;
+      case "editOff": T.edit = null; return drawRoster();
+      case "saveStu": {
+        const body = { studentId: t.dataset.id, nickname: $("#eNick").value.trim() };
+        if ($("#eSeat")) body.seat = +$("#eSeat").value;
+        await api("t_updateStudent", body); T.edit = null;
+        T.students = (await api("t_students", { classId: T.classId })).students; return drawRoster();
+      }
+      case "delStu": T.ask = "delStu:" + t.dataset.id; T.edit = null; return drawRoster();
+      case "delStuGo": await api("t_deleteStudent", { studentId: t.dataset.id }); T.ask = ""; T.students = (await api("t_students", { classId: T.classId })).students; return drawRoster();
       case "newSession": { const s = await api("t_createSession", { classId: T.classId, code: $("#newCode").value }); T.ov = await api("t_overview"); T.sessionId = s.id; store.set("sessionId", s.id); T.sess = null; return render(); }
       case "open": T.sessionId = t.dataset.id; store.set("sessionId", T.sessionId); T.sess = null; return render();
       case "back": T.sessionId = null; store.del("sessionId"); T.ov = await api("t_overview"); return render();
@@ -306,7 +354,7 @@ document.addEventListener("change", async (e) => {
   if (!c) return;
   try { await api("t_badge", { sessionId: T.sessionId, studentId: c.dataset.sid, badge: c.dataset.badge, on: c.checked }); await loadSession(); } catch (err) { alertBox(esc(err.message)); }
 });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && T.proj) { T.proj = false; $("#proj")?.remove(); drawControl(); } });
+document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (T.proj) { T.proj = false; $("#proj")?.remove(); drawControl(); } else $("#proj.join")?.remove(); });
 
 function alertBox(html) {
   $("#tbox")?.remove();

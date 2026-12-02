@@ -278,6 +278,66 @@ function simulateNPC(pack, npc) {
   return { npc, state: st, ...metrics(pack, st) };
 }
 
+// ---- 虛擬學生（老師在名單加入、可選理財風格）----
+// 和真人一樣逐回合下單，只用「到今天為止」的價格；不碰陷阱商品與高波動資產。
+const BOT_STYLES = {
+  dca: { name: "定期定額", desc: "每回合固定拿一筆錢買基金，不看新聞" },
+  spread: { name: "分散配置", desc: "股票、基金、債券、避險各放一些，之後不動" },
+  safe: { name: "保守存錢", desc: "大部分留現金和債券，只買一點基金" },
+  chase: { name: "追高", desc: "上回合哪兩檔漲最多，就全部換過去" },
+  dip: { name: "逢低買進", desc: "每回合撿上回合跌最多的兩檔" },
+  allin: { name: "重押一檔", desc: "開局就把錢全押在一檔股票，抱到最後" },
+};
+function buyOrder(pack, id, amount, i) {
+  const p = product(pack, id);
+  const px = p && price(pack, p, i);
+  if (!px || !(amount > 0)) return [];
+  const est = feeFor(pack, p, "buy", amount, i, Math.max(1, Math.floor(amount / px)));
+  let qty = (amount - est.fee - 1) / px;
+  if (!fractional(p)) qty = Math.floor(qty);
+  return qty > 0 ? [{ id, side: "buy", qty }] : [];
+}
+// 上一個時間點到現在的漲跌（開局時用開局前最後一筆歷史價）
+function lastRet(pack, p, i) {
+  const a = at(pack, i);
+  if (a < 1 || p.px[a - 1] == null) return null;
+  const prev = p.px[a - 1] * (isLocal(pack, p) ? 1 : pack.fx[p.currency][a - 1]);
+  const now = price(pack, p, i);
+  return prev > 0 && now != null ? now / prev - 1 : null;
+}
+function botOrders(pack, st, style) {
+  const i = st.i;
+  const ok = pack.products.filter((p) => !["trap", "crypto"].includes(p.category) && price(pack, p, i) > 0);
+  const cat = (c) => ok.filter((p) => p.category === c);
+  const split = (list, amount) => list.flatMap((p) => buyOrder(pack, p.id, amount / list.length, i));
+  const funds = cat("fund").length ? cat("fund") : cat("stock");
+  const sellAll = () => Object.entries(st.hold).filter(([id]) => price(pack, product(pack, id), i) > 0).map(([id, q]) => ({ id, side: "sell", qty: q }));
+  const ranked = ok.map((p) => ({ p, r: lastRet(pack, p, i) })).filter((x) => x.r != null).sort((a, b) => b.r - a.r);
+  if (style === "dca") return split(funds.slice(0, 2), Math.min(st.cash, pack.capital / ROUNDS));
+  if (style === "spread" && i === 0) return [["stock", 0.35], ["fund", 0.3], ["bond", 0.2], ["hedge", 0.1]].flatMap(([c, w]) => split(cat(c).slice(0, 4), pack.capital * w));
+  if (style === "safe" && i === 0) return [...split(cat("bond").slice(0, 2), pack.capital * 0.3), ...split(funds.slice(0, 1), pack.capital * 0.1)];
+  if (style === "allin" && i === 0) { const s = cat("stock").map((p) => ({ p, r: lastRet(pack, p, i) ?? 0 })).sort((a, b) => b.r - a.r)[0]; return s ? buyOrder(pack, s.p.id, st.cash * 0.98, i) : []; }
+  if (style === "chase" && ranked.length >= 2) {
+    const top = ranked.slice(0, 2).map((x) => x.p.id);
+    if (Object.keys(st.hold).length && Object.keys(st.hold).every((id) => top.includes(id))) return [];
+    const total = totalValue(pack, st, i);
+    return [...sellAll(), ...top.flatMap((id) => buyOrder(pack, id, total * 0.46, i))];
+  }
+  if (style === "dip" && ranked.length >= 2) return split(ranked.slice(-2).map((x) => x.p), st.cash * 0.3);
+  return [];
+}
+// 替虛擬學生送出本回合；現金不足時逐步縮量，真的不行就觀望
+function botSubmit(pack, st, style) {
+  let orders = botOrders(pack, st, style);
+  const shrink = (o) => { const f = fractional(product(pack, o.id)); return { ...o, qty: f ? o.qty * 0.9 : Math.floor(o.qty * 0.9) }; };
+  for (let t = 0; t < 10 && orders.length; t++) {
+    if (preview(pack, st, orders, { trapAnswers: st.trapAnswers, cryptoCap: 100 }).ok) break;
+    orders = orders.map((o) => (o.side === "buy" ? shrink(o) : o)).filter((o) => o.qty > 0);
+  }
+  if (!preview(pack, st, orders, { trapAnswers: st.trapAnswers, cryptoCap: 100 }).ok) orders = [];
+  return submit(pack, st, orders, { reason: BOT_STYLES[style]?.desc || "", cryptoCap: 100 });
+}
+
 // ---- 行為徽章（系統判定）----
 const BADGES = {
   calm: { name: "冷靜的手", desc: "跌最深的那一回合，沒有賣出任何部位" },
@@ -322,7 +382,7 @@ const TEACHER_BADGES = {
 // 學期積分（F1 式）
 const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 
-return { ROUNDS, at, isLocal, fxAt, price, product, fractional, feeFor, newGame, holdingsValue, totalValue, preview, sectorWeights, submit, advance, metrics, judgeScore, simulateNPC, BADGES, badges, TEACHER_BADGES, POINTS };
+return { ROUNDS, at, isLocal, fxAt, price, product, fractional, feeFor, newGame, holdingsValue, totalValue, preview, sectorWeights, submit, advance, metrics, judgeScore, simulateNPC, BOT_STYLES, botOrders, botSubmit, BADGES, badges, TEACHER_BADGES, POINTS };
 })();
 
 const C = (() => {
@@ -419,11 +479,12 @@ const publicState = (st) => st;
 
 // ---------- 收盤 ----------
 // states: { studentId: game }；回傳 { states, reports }
-function closeRound(pack, states, settings = {}) {
+// bots: { studentId: 風格 }，虛擬學生在這裡由伺服器替他下單
+function closeRound(pack, states, settings = {}, bots = {}) {
   const out = {}, reports = {};
   for (const [sid, st0] of Object.entries(states)) {
     let st = st0;
-    if (!st.submits.some((s) => s.i === st.i)) st = E.submit(pack, st, [], { auto: true, cryptoCap: settings.cryptoCap ?? 10 });
+    if (!st.submits.some((s) => s.i === st.i)) st = bots[sid] ? E.botSubmit(pack, st, bots[sid]) : E.submit(pack, st, [], { auto: true, cryptoCap: settings.cryptoCap ?? 10 });
     const { state, report } = E.advance(pack, st);
     out[sid] = state;
     reports[sid] = report;
@@ -431,19 +492,46 @@ function closeRound(pack, states, settings = {}) {
   return { states: out, reports };
 }
 
+// ---------- 每回合名次（收盤後給學生看的即時榜）----------
+// players: [{id, name, avatar, bot}]；prev／next: 收盤前後的狀態。依總資產排序，名次只算真人。
+// 回傳 { studentId: {rank, n, delta, top:[{name, avatar, cum, bot, me}]} }；只含名字與報酬率，不洩漏任何未來資訊
+function standings(pack, players, prev, next) {
+  const order = (states) => {
+    const list = players.filter((x) => states[x.id]).map((x) => ({ ...x, value: E.metrics(pack, states[x.id]).value })).sort((a, b) => b.value - a.value);
+    let k = 0;
+    const rank = {};
+    for (const x of list) if (!x.bot) rank[x.id] = ++k;
+    return { list, rank, n: k };
+  };
+  const a = order(prev), b = order(next);
+  const out = {};
+  for (const x of players) {
+    if (x.bot || !b.rank[x.id]) continue;
+    const mine = b.list.findIndex((y) => y.id === x.id);
+    // 前五名，加上自己前後各一位
+    const idx = [...new Set([0, 1, 2, 3, 4, mine - 1, mine, mine + 1])].filter((k) => k >= 0 && k < b.list.length).sort((p, q) => p - q);
+    out[x.id] = {
+      rank: b.rank[x.id], n: b.n, delta: a.rank[x.id] ? a.rank[x.id] - b.rank[x.id] : 0,
+      top: idx.map((k) => { const y = b.list[k]; return { name: y.name, avatar: y.avatar || null, bot: !!y.bot, rank: y.bot ? null : b.rank[y.id], cum: (y.value / pack.capital - 1) * 100, me: y.id === x.id }; }),
+    };
+  }
+  return out;
+}
+
 // ---------- 揭曉排名 ----------
-// players: [{id, name, avatar, state}]；回傳依穩健分排序的全班＋NPC 名單與每人的徽章
+// players: [{id, name, avatar, state, bot}]；回傳依穩健分排序的全班＋虛擬學生＋NPC 名單與每人的徽章
+// 名次與積分只算真人：虛擬學生（bot）與當年的人（npc）都上榜但不占名次
 function ranking(pack, players) {
   const npcs = pack.npcs.map((n) => E.simulateNPC(pack, n));
   const rows = [
-    ...players.map((pl) => ({ id: pl.id, name: pl.name, avatar: pl.avatar, npc: false, ...E.metrics(pack, pl.state), judge: E.judgeScore(pack, pl.state) })),
+    ...players.map((pl) => ({ id: pl.id, name: pl.name, avatar: pl.avatar, npc: false, ...(pl.bot ? { bot: pl.bot } : {}), ...E.metrics(pack, pl.state), judge: E.judgeScore(pack, pl.state) })),
     ...npcs.map((r) => ({ id: "npc-" + r.npc.id, name: r.npc.name, desc: r.npc.desc, type: r.npc.type, npc: true, value: r.value, cum: r.cum, mdd: r.mdd, steady: r.steady, values: r.state.values })),
   ];
   rows.sort((a, b) => b.steady - a.steady);
   let k = 0;
-  for (const r of rows) if (!r.npc) r.rank = ++k; // 名次只算真人，NPC 顯示在榜上但不占名次
-  for (const r of rows) if (!r.npc) r.points = E.POINTS[r.rank - 1] || 0;
-  const badges = Object.fromEntries(players.map((pl) => [pl.id, E.badges(pack, pl.state, npcs)]));
+  for (const r of rows) if (!r.npc && !r.bot) r.rank = ++k;
+  for (const r of rows) if (!r.npc && !r.bot) r.points = E.POINTS[r.rank - 1] || 0;
+  const badges = Object.fromEntries(players.filter((pl) => !pl.bot).map((pl) => [pl.id, E.badges(pack, pl.state, npcs)]));
   return { rows, badges };
 }
 
@@ -472,12 +560,12 @@ function classStats(pack, states, round) {
   };
 }
 
-return { SHIFT_YEARS, shiftDate, maskYears, yearRange, hidesYears, visiblePack, publicState, closeRound, ranking, classStats };
+return { SHIFT_YEARS, shiftDate, maskYears, yearRange, hidesYears, visiblePack, publicState, closeRound, standings, ranking, classStats };
 })();
 
 
 // 花商投資教室 2.0 API：學生與老師的所有讀寫都經過這裡。資料表對前端全關，這支函式用 service role 存取。
-// 學生以「班級代碼＋座號＋PIN」登入取得 token；老師以 Supabase Auth 登入，email 須在 teachers 表。
+// 學生以「班級連結（內含班級代碼）＋座號＋自設 PIN」登入取得 token；老師以 Supabase Auth 登入，email 須在 teachers 表。
 
 const db = createClient(Deno.env.get("SUPABASE_URL"), Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false } });
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
@@ -508,7 +596,7 @@ async function student(token) {
   need(token, "請先登入", 401);
   const t = await q(db.from("tokens").select("student_id, expires_at").eq("token", token).maybeSingle());
   need(t && new Date(t.expires_at) > new Date(), "登入已過期，請重新登入", 401);
-  return await q(db.from("students").select("id, class_id, seat, nickname, avatar").eq("id", t.student_id).single());
+  return await q(db.from("students").select("id, class_id, seat, nickname, avatar, bot").eq("id", t.student_id).single());
 }
 async function teacher(req) {
   const jwt = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
@@ -554,7 +642,7 @@ const metaOf = (p) => ({ code: p.code, title: p.title, fog: p.fog, blind_label: 
 const showTitle = (p, s) => s.status !== "running" || !C.hidesYears(p, s.settings);
 
 async function allStates(s, p) {
-  const studs = await q(db.from("students").select("id, seat, nickname, avatar").eq("class_id", s.class_id).order("seat"));
+  const studs = await q(db.from("students").select("id, seat, nickname, avatar, bot").eq("class_id", s.class_id).order("seat"));
   const plays = await q(db.from("plays").select("student_id, state, badges, teacher_badges, reflection, deep").eq("session_id", s.id));
   const by = Object.fromEntries(plays.map((x) => [x.student_id, x]));
   return { studs, by };
@@ -562,27 +650,34 @@ async function allStates(s, p) {
 
 // ---------- 學生 ----------
 const S = {
-  async login({ classCode, seat, secret, newPin }) {
-    need(classCode && seat && secret, "請輸入班級代碼、座號與密碼");
+  // 登入畫面用：班級名稱與座號清單（不含虛擬學生）。taken＝已經有人設過 PIN
+  async roster({ classCode }) {
+    need(classCode, "請輸入班級代碼");
+    const cls = await q(db.from("classes").select("id, name").eq("code", String(classCode).trim().toUpperCase()).maybeSingle());
+    need(cls, "找不到這個班級，請確認老師給的連結或代碼", 404);
+    const list = await q(db.from("students").select("seat, nickname, pin_hash, bot").eq("class_id", cls.id).order("seat"));
+    return { name: cls.name, seats: list.filter((x) => !x.bot).map((x) => ({ seat: x.seat, nickname: x.nickname, taken: !!x.pin_hash })) };
+  },
+
+  // 第一次登入：直接設定自己的 PIN（4–6 位數字）；之後用同一組 PIN。忘記了請老師按「重設 PIN」
+  async login({ classCode, seat, pin, secret, newPin }) {
+    pin = String(pin ?? newPin ?? secret ?? "").trim();
+    need(classCode && seat && pin, "請選座號並輸入 PIN");
     const cls = await q(db.from("classes").select("id, name").eq("code", String(classCode).trim().toUpperCase()).maybeSingle());
     need(cls, "找不到這個班級代碼");
     const st = await q(db.from("students").select("*").eq("class_id", cls.id).eq("seat", +seat).maybeSingle());
-    need(st, "這個座號不在名單上");
+    need(st && !st.bot, "這個座號不在名單上");
     need(!st.locked_until || new Date(st.locked_until) < new Date(), "連續輸錯太多次，請 15 分鐘後再試，或請老師重設");
-    let ok;
     if (!st.pin_hash) {
-      ok = String(secret).trim() === st.init_code;
-      if (ok) {
-        need(/^\d{4,6}$/.test(newPin || ""), "第一次登入，請設定 4 到 6 位數字的 PIN", 428);
-        await q(db.from("students").update({ pin_hash: await hashPin(newPin), fails: 0, locked_until: null }).eq("id", st.id));
-      }
-    } else ok = await checkPin(String(secret), st.pin_hash);
-    if (!ok) {
+      need(/^\d{4,6}$/.test(pin), "PIN 要是 4 到 6 位數字");
+      // 以「還沒有 PIN」為條件寫入，兩個人同時搶同一個座號時只有一個會成功
+      const set = await q(db.from("students").update({ pin_hash: await hashPin(pin), fails: 0, locked_until: null }).eq("id", st.id).is("pin_hash", null).select("id"));
+      need(set.length === 1, "這個座號剛剛被別人設定了 PIN，如果不是你，請找老師重設", 409);
+    } else if (!(await checkPin(pin, st.pin_hash))) {
       const fails = st.fails + 1;
       await q(db.from("students").update({ fails, locked_until: fails >= 5 ? new Date(Date.now() + 15 * 60000).toISOString() : null }).eq("id", st.id));
-      throw new Fail(fails >= 5 ? "連續輸錯 5 次，已鎖定 15 分鐘" : `密碼不正確（還可以再試 ${5 - fails} 次）`, 401);
-    }
-    await q(db.from("students").update({ fails: 0, locked_until: null }).eq("id", st.id));
+      throw new Fail(fails >= 5 ? "連續輸錯 5 次，已鎖定 15 分鐘" : `PIN 不正確（還可以再試 ${5 - fails} 次）`, 401);
+    } else await q(db.from("students").update({ fails: 0, locked_until: null }).eq("id", st.id));
     const token = randHex(32);
     await q(db.from("tokens").insert({ token, student_id: st.id, expires_at: new Date(Date.now() + 180 * 86400000).toISOString() }));
     return { token };
@@ -599,6 +694,23 @@ const S = {
       out.push({ id: s.id, status: s.status, round: s.round, created_at: s.created_at, fog: p.fog, title: showTitle(p, s) ? p.title : "", range: C.hidesYears(p, s.settings) && s.status === "running" ? null : metaOf(p).period, who: p.identity.who, result: mine ? { rank: mine.rank, steady: mine.steady, cum: mine.cum, points: mine.points } : null });
     }
     return { me, cls, sessions: out };
+  },
+
+  // 大廳的排行榜：最近一次揭曉的劇本（本週榜）＋學期積分榜。只有名字、頭像、名次與分數
+  async board({ token }) {
+    const me = await student(token);
+    const sessions = await q(db.from("sessions").select("id, code, ranking, revealed_at, created_at").eq("class_id", me.class_id).eq("status", "revealed").order("created_at"));
+    const studs = await q(db.from("students").select("id, seat, nickname, avatar, bot").eq("class_id", me.class_id).order("seat"));
+    const last = sessions[sessions.length - 1];
+    const week = last ? {
+      title: (await pack(last.code)).title, at: last.revealed_at,
+      rows: (last.ranking?.rows || []).map((r) => ({ name: r.name, avatar: r.avatar || null, npc: !!r.npc, bot: r.bot || null, type: r.type || null, rank: r.rank ?? null, points: r.points ?? null, steady: r.steady, cum: r.cum, me: r.id === me.id })),
+    } : null;
+    const semester = studs.filter((x) => !x.bot).map((x) => {
+      const per = sessions.map((s) => s.ranking?.rows?.find((r) => r.id === x.id) || null);
+      return { name: x.nickname || `${x.seat} 號`, avatar: x.avatar, me: x.id === me.id, played: per.filter(Boolean).length, total: per.reduce((a, r) => a + (r?.points || 0), 0), best: per.reduce((a, r) => (r && (a == null || r.rank < a) ? r.rank : a), null) };
+    }).sort((a, b) => b.total - a.total || (a.best ?? 99) - (b.best ?? 99));
+    return { week, semester, count: sessions.length };
   },
 
   async profile({ token, nickname, avatar }) {
@@ -676,6 +788,20 @@ const T = {
     throw new Fail("建立失敗，請再試一次", 500);
   },
 
+  async t_renameClass({ classId, name }) {
+    need(String(name || "").trim(), "請輸入班級名稱");
+    await q(db.from("classes").update({ name: String(name).trim().slice(0, 40) }).eq("id", classId));
+    return { ok: true };
+  },
+
+  // 刪除班級：名單、場次、所有紀錄一起刪除（資料表設了 on delete cascade），無法復原
+  async t_deleteClass({ classId, confirm }) {
+    const cls = await q(db.from("classes").select("name").eq("id", classId).single());
+    need(confirm === cls.name, "請輸入完整的班級名稱確認刪除");
+    await q(db.from("classes").delete().eq("id", classId));
+    return { ok: true };
+  },
+
   async t_classSettings({ classId, settings }) {
     await q(db.from("classes").update({ settings }).eq("id", classId));
     return { ok: true };
@@ -685,21 +811,49 @@ const T = {
     need(Array.isArray(rows) && rows.length, "名單是空的");
     const existing = await q(db.from("students").select("seat, init_code").eq("class_id", classId));
     const codes = Object.fromEntries(existing.map((x) => [x.seat, x.init_code]));
-    const up = rows.filter((r) => +r.seat > 0).map((r) => ({ class_id: classId, seat: +r.seat, nickname: String(r.nickname || "").slice(0, 8), init_code: String(r.init_code || codes[+r.seat] || randDigits(6)) }));
+    const up = rows.filter((r) => +r.seat > 0 && +r.seat < 900).map((r) => ({ class_id: classId, seat: +r.seat, nickname: String(r.nickname || "").slice(0, 8), init_code: codes[+r.seat] ?? "" }));
+    need(up.length, "名單是空的（座號要是 1 到 899）");
     await q(db.from("students").upsert(up, { onConflict: "class_id,seat" }));
     return T.t_students({ classId });
   },
 
   async t_students({ classId }) {
-    const list = await q(db.from("students").select("id, seat, nickname, init_code, pin_hash, locked_until").eq("class_id", classId).order("seat"));
-    return { students: list.map((x) => ({ id: x.id, seat: x.seat, nickname: x.nickname, init_code: x.init_code, has_pin: !!x.pin_hash, locked: !!x.locked_until && new Date(x.locked_until) > new Date() })) };
+    const list = await q(db.from("students").select("id, seat, nickname, pin_hash, locked_until, bot").eq("class_id", classId).order("seat"));
+    return { students: list.map((x) => ({ id: x.id, seat: x.seat, nickname: x.nickname, bot: x.bot || null, has_pin: !!x.pin_hash, locked: !!x.locked_until && new Date(x.locked_until) > new Date() })) };
   },
 
+  // 清掉 PIN 與登入狀態；學生下次登入時自己重新設定
   async t_resetPin({ studentId }) {
-    const init_code = randDigits(6);
-    await q(db.from("students").update({ pin_hash: null, fails: 0, locked_until: null, init_code }).eq("id", studentId));
+    await q(db.from("students").update({ pin_hash: null, fails: 0, locked_until: null }).eq("id", studentId));
     await q(db.from("tokens").delete().eq("student_id", studentId));
-    return { init_code };
+    return { ok: true };
+  },
+
+  async t_updateStudent({ studentId, seat, nickname }) {
+    const patch = {};
+    if (seat != null) { need(Number.isInteger(+seat) && +seat > 0 && +seat < 900, "座號要是 1 到 899 的整數"); patch.seat = +seat; }
+    if (nickname != null) patch.nickname = String(nickname).slice(0, 8);
+    need(Object.keys(patch).length, "沒有要修改的內容");
+    const { error } = await db.from("students").update(patch).eq("id", studentId);
+    need(!error, error?.code === "23505" ? "這個座號已經有人了" : error?.message, 400);
+    return { ok: true };
+  },
+
+  // 刪除學生：他在所有場次的紀錄一起刪除；已揭曉的榜單不會重算
+  async t_deleteStudent({ studentId }) {
+    await q(db.from("students").delete().eq("id", studentId));
+    return { ok: true };
+  },
+
+  // 虛擬學生：座號從 901 起，不能登入，收盤時由伺服器依風格下單；上榜但不占名次
+  async t_addBot({ classId, style, name }) {
+    need(E.BOT_STYLES[style], "沒有這種理財風格");
+    const cur = await q(db.from("students").select("seat").eq("class_id", classId).gte("seat", 901).order("seat", { ascending: false }).limit(1));
+    need(!cur.length || cur[0].seat < 920, "虛擬學生最多 20 位");
+    const k = Object.keys(E.BOT_STYLES).indexOf(style);
+    const avatar = { skin: k % 4, hair: (k * 2 + 1) % 5, hc: (k + 2) % 5, acc: (k + 1) % 4, bg: k % 6, shirt: (k + 3) % 4 };
+    await q(db.from("students").insert({ class_id: classId, seat: cur.length ? cur[0].seat + 1 : 901, nickname: String(name || E.BOT_STYLES[style].name).slice(0, 8), init_code: "", bot: style, avatar }));
+    return T.t_students({ classId });
   },
 
   async t_createSession({ classId, code, settings }) {
@@ -716,7 +870,7 @@ const T = {
     const roster = studs.map((x) => {
       const st = by[x.id]?.state;
       const m = st ? E.metrics(p, st) : null;
-      return { id: x.id, seat: x.seat, nickname: x.nickname, avatar: x.avatar, joined: !!st, submitted: !!st?.submits.some((y) => y.i === s.round && !y.auto), value: m?.value, cum: m?.cum, mdd: m?.mdd, steady: m?.steady, reason: st?.submits.find((y) => y.i === s.round)?.reason || "", badges: by[x.id]?.badges || [], teacher_badges: by[x.id]?.teacher_badges || [], reflection: by[x.id]?.reflection || "" };
+      return { id: x.id, seat: x.seat, nickname: x.nickname, avatar: x.avatar, bot: x.bot || null, joined: !!st, submitted: !!st?.submits.some((y) => y.i === s.round && !y.auto), value: m?.value, cum: m?.cum, mdd: m?.mdd, steady: m?.steady, reason: st?.submits.find((y) => y.i === s.round)?.reason || "", badges: by[x.id]?.badges || [], teacher_badges: by[x.id]?.teacher_badges || [], reflection: by[x.id]?.reflection || "" };
     });
     const stats = s.round > 0 && Object.keys(states).length ? C.classStats(p, states, s.round - 1) : null;
     return { session: s, meta: metaOf(p), pack: s.status === "running" ? C.visiblePack(p, s.round, s.settings) : p, prep: s.status === "running" ? { news: p.rounds[s.round].news.map((x) => x.type), label: p.rounds[s.round].label, date: p.rounds[s.round].date } : null, roster, stats };
@@ -742,19 +896,23 @@ const T = {
     const { studs, by } = await allStates(s, p);
     const states = {};
     for (const x of studs) states[x.id] = by[x.id]?.state || newState(p, s.round);
-    const { states: next, reports } = C.closeRound(p, states, s.settings);
+    const bots = Object.fromEntries(studs.filter((x) => x.bot).map((x) => [x.id, x.bot]));
+    const { states: next, reports } = C.closeRound(p, states, s.settings, bots);
+    const who = studs.map((x) => ({ id: x.id, name: x.nickname || `${x.seat} 號`, avatar: x.avatar, bot: x.bot || null }));
+    const stand = C.standings(p, who, states, next);
+    for (const id of Object.keys(stand)) reports[id] = { ...reports[id], standing: stand[id] };
     const nr = s.round + 1;
     const done = nr >= 8;
     const patch = { round: nr, extra_at: null, deadline: !done && s.settings.timer > 0 ? new Date(Date.now() + s.settings.timer * 1000).toISOString() : null };
     let rank = null;
     if (done) {
-      rank = C.ranking(p, studs.map((x) => ({ id: x.id, name: x.nickname || `${x.seat} 號`, avatar: x.avatar, state: next[x.id] })));
+      rank = C.ranking(p, studs.map((x) => ({ id: x.id, name: x.nickname || `${x.seat} 號`, avatar: x.avatar, bot: x.bot || null, state: next[x.id] })));
       Object.assign(patch, { status: "revealed", ranking: { rows: rank.rows }, revealed_at: new Date().toISOString() });
     }
     // 以「回合仍是 round」為條件更新，避免重複收盤
     const upd = await q(db.from("sessions").update(patch).eq("id", s.id).eq("round", s.round).select("id"));
     need(upd.length === 1, "回合已經推進過了");
-    const rows = studs.map((x) => ({ session_id: s.id, student_id: x.id, state: next[x.id], report: reports[x.id], badges: rank ? rank.badges[x.id] : by[x.id]?.badges ?? null, updated_at: new Date().toISOString() }));
+    const rows = studs.map((x) => ({ session_id: s.id, student_id: x.id, state: next[x.id], report: reports[x.id], badges: rank ? rank.badges[x.id] ?? null : by[x.id]?.badges ?? null, updated_at: new Date().toISOString() }));
     await q(db.from("plays").upsert(rows, { onConflict: "session_id,student_id" }));
     return { round: nr, status: done ? "revealed" : "running" };
   },
@@ -776,15 +934,15 @@ const T = {
       if (!pl) continue;
       const st = pl.state, m = E.metrics(p, st), j = E.judgeScore(p, st);
       const rk = s.ranking?.rows?.find((r) => r.id === x.id);
-      rows.push({ seat: x.seat, nickname: x.nickname, rank: rk?.rank ?? "", points: rk?.points ?? "", value: Math.round(m.value), cum: m.cum.toFixed(2), mdd: m.mdd.toFixed(2), steady: m.steady.toFixed(2), judge: `${j.right}/${j.total}`, badges: [...(pl.badges || []), ...(pl.teacher_badges || [])].map((b) => E.BADGES[b]?.name || b).join("、"), reasons: st.submits.map((y) => `R${y.i + 1}:${y.auto ? "未提交" : y.reason}`).join("｜"), reflection: pl.reflection || "", deep: pl.deep?.text || "" });
+      rows.push({ seat: x.bot ? "虛擬" : x.seat, nickname: x.bot ? `${x.nickname}（${E.BOT_STYLES[x.bot]?.name || x.bot}）` : x.nickname, rank: rk?.rank ?? "", points: rk?.points ?? "", value: Math.round(m.value), cum: m.cum.toFixed(2), mdd: m.mdd.toFixed(2), steady: m.steady.toFixed(2), judge: `${j.right}/${j.total}`, badges: [...(pl.badges || []), ...(pl.teacher_badges || [])].map((b) => E.BADGES[b]?.name || b).join("、"), reasons: st.submits.map((y) => `R${y.i + 1}:${y.auto ? "未提交" : y.reason}`).join("｜"), reflection: pl.reflection || "", deep: pl.deep?.text || "" });
     }
     return { title: p.title, rows };
   },
 
   async t_semester({ classId }) {
     const sessions = await q(db.from("sessions").select("id, code, ranking, created_at").eq("class_id", classId).eq("status", "revealed").order("created_at"));
-    const studs = await q(db.from("students").select("id, seat, nickname").eq("class_id", classId).order("seat"));
-    const table = studs.map((x) => {
+    const studs = await q(db.from("students").select("id, seat, nickname, bot").eq("class_id", classId).order("seat"));
+    const table = studs.filter((x) => !x.bot).map((x) => {
       const per = sessions.map((s) => s.ranking?.rows?.find((r) => r.id === x.id) || null);
       return { seat: x.seat, nickname: x.nickname, per: per.map((r) => (r ? { rank: r.rank, points: r.points, steady: r.steady } : null)), total: per.reduce((a, r) => a + (r?.points || 0), 0) };
     });

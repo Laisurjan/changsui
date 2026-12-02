@@ -43,7 +43,9 @@ const S = {
   m: "main", deadline: 0, report: null, flipped: new Set(), rankShown: 0, rankBy: "steady", yearShown: false,
   toast: null, extraShown: {}, reasonDraft: "", reasonTag: "",
   online: null, // {id, round, status, deadline, extra_at, submitted}
-  me: null, lobby: null, ranking: null, badgesOnline: [], reflection: "", deep: null, fullPack: null, loginNeedPin: false,
+  me: null, lobby: null, ranking: null, badgesOnline: [], reflection: "", deep: null, fullPack: null,
+  login: null, // {code, name, seats, seat, loading}
+  board: null, boardTab: "week", fresh: false, // fresh：剛收盤，下一個交易畫面要播漲跌動畫
 };
 let pollId = 0;
 let timerId = 0, toastId = 0, extraId = 0;
@@ -83,6 +85,7 @@ function dlabel(gi) {
 }
 const ym = (s) => { const d = new Date(s); return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`; };
 const qtyLabel = (p, q) => (E.fractional(p) ? `${(+q).toLocaleString("zh-TW", { maximumFractionDigits: 4 })} ${p.unit_label}` : p.unit > 1 && q % p.unit === 0 ? `${q / p.unit} ${p.unit_label}` : `${(+q).toLocaleString("zh-TW")} 股`);
+const NPCAV = { dca: { skin: 0, hair: 4, hc: 0, acc: 1, bg: 2, shirt: 0 }, allin: { skin: 1, hair: 0, hc: 3, acc: 2, bg: 1, shirt: 2 }, cash: { skin: 3, hair: 2, hc: 4, acc: 1, bg: 3, shirt: 3 }, scam: { skin: 2, hair: 1, hc: 1, acc: 0, bg: 5, shirt: 1 } };
 const TAGS = ["看好前景", "擔心風險", "跟著新聞", "分散配置", "便宜就買", "先觀望"];
 const CAT = { stock: "股票", fund: "基金", bond: "債券", hedge: "避險與其他", trap: "結構型商品", crypto: "高波動資產" };
 const CATC = { stock: "var(--c1)", fund: "var(--c3)", bond: "var(--c5)", hedge: "var(--c4)", trap: "var(--seal)", crypto: "var(--c6)", cash: "var(--c7)" };
@@ -139,33 +142,69 @@ function viewHome() {
   $("#nick").addEventListener("input", (e) => { S.profile.nick = e.target.value.slice(0, 8); store.set("profile", S.profile); });
 }
 
-// ---------- 連線模式：登入 ----------
-function viewLogin(msg = "") {
-  const last = store.get("lastLogin") || {};
-  app.innerHTML = `<main class="wrap home" style="max-width:560px">
+// ---------- 連線模式：登入（班級連結＋座號＋自設 PIN） ----------
+// 老師給的連結長這樣：…/game/?c=班級代碼。學生不用打代碼，點自己的座號、第一次自己設 PIN。
+const urlCode = () => { try { return (new URLSearchParams(location.search).get("c") || "").trim().toUpperCase(); } catch { return ""; } };
+const loginShell = (say, body) => `<main class="wrap home loginpage">
   <div class="hero">${suiSVG("happy", 104)}<div style="display:grid;gap:10px"><div style="display:flex;gap:12px;align-items:center"><span class="seal-mark">商</span><h1>花商投資教室</h1></div>
-    <div class="bubble"><b>溫穗</b><p>先登入，時光機才知道要載誰。</p></div></div></div>
-  <form class="card" id="loginf" style="display:grid;gap:12px">
-    <label>班級代碼<input name="cls" autocomplete="off" value="${esc(last.cls || "")}" style="display:block;width:100%;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:9px 10px;text-transform:uppercase"></label>
-    <label>座號<input name="seat" inputmode="numeric" autocomplete="off" value="${esc(last.seat || "")}" style="display:block;width:100%;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:9px 10px"></label>
-    <label>${S.loginNeedPin ? "老師給的初始碼" : "PIN（第一次登入請輸入老師給的初始碼）"}<input name="secret" type="password" inputmode="numeric" autocomplete="off" style="display:block;width:100%;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:9px 10px"></label>
-    ${S.loginNeedPin ? `<label>設定你自己的 PIN（4 到 6 位數字）<input name="pin1" type="password" inputmode="numeric" autocomplete="off" style="display:block;width:100%;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:9px 10px"></label>
-    <label>再輸入一次<input name="pin2" type="password" inputmode="numeric" autocomplete="off" style="display:block;width:100%;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:9px 10px"></label>` : ""}
-    ${msg ? `<p class="errs">${esc(msg)}</p>` : ""}
-    <button class="btn seal" type="submit">登入</button>
-  </form>
+    <div class="bubble"><b>溫穗</b><p>${say}</p></div></div></div>${body}
   <p class="foot">PIN 只有你自己知道，忘記了請找老師重設。士鈞老師設計</p></main>`;
-  $("#loginf").addEventListener("submit", async (e) => {
+
+async function loadRoster(code, msg = "") {
+  S.login = { code, loading: true };
+  viewLogin();
+  try {
+    const r = await api("roster", { classCode: code });
+    S.login = { code, name: r.name, seats: r.seats };
+    viewLogin(msg);
+  } catch (e) { S.login = { code: "", manual: true }; viewLogin(e.message); }
+}
+
+function viewLogin(msg = "") {
+  const L = S.login || (S.login = { code: "" });
+  const last = store.get("lastLogin") || {};
+  const err = msg ? `<p class="errs" role="alert">${esc(msg)}</p>` : "";
+  // 1. 還不知道是哪一班：網址有帶代碼就直接用，否則用上次的，都沒有才請學生輸入
+  if (!L.seats && !L.loading) {
+    const code = L.manual ? "" : urlCode() || last.cls || "";
+    if (code) { loadRoster(code); return; }
+    app.innerHTML = loginShell("掃老師投影的 QR code 最快。沒辦法掃的話，輸入黑板上的班級代碼。", `<form class="card" id="codef" style="display:grid;gap:12px">
+      <label class="lbl">班級代碼<input name="cls" class="bigin" autocomplete="off" autocapitalize="characters" maxlength="8" placeholder="6 個英數字"></label>${err}
+      <button class="btn seal" type="submit">下一步</button></form>`);
+    $("#codef").addEventListener("submit", (e) => { e.preventDefault(); const c = new FormData(e.target).get("cls").trim().toUpperCase(); if (c) loadRoster(c); });
+    return;
+  }
+  if (L.loading) { app.innerHTML = loginShell("正在找你的班級…", `<p class="card muted">載入中…</p>`); return; }
+  // 2. 選座號
+  if (!L.seat) {
+    app.innerHTML = loginShell("先登入，時光機才知道要載誰。點你的座號。", `<section class="card" style="display:grid;gap:12px">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap"><h2>${esc(L.name)}</h2><button class="btn ghost sm" data-act="lgclass">不是這一班</button></div>${err}
+      ${L.seats.length ? `<div class="seatgrid">${L.seats.map((x) => `<button class="seatbtn ${x.taken ? "taken" : ""} ${String(last.seat) === String(x.seat) && last.cls === L.code ? "last" : ""}" data-act="lgseat" data-v="${x.seat}"><b>${x.seat}</b><span>${esc(x.nickname || (x.taken ? "已啟用" : "\u00a0"))}</span></button>`).join("")}</div>
+      <p class="muted small">找不到自己的座號請跟老師說。${last.cls === L.code && last.seat ? `這台裝置上次登入的是 ${esc(last.seat)} 號。` : ""}</p>` : `<p class="muted">老師還沒有建立這一班的名單。</p>`}</section>`);
+    return;
+  }
+  // 3. PIN：第一次是設定，之後是輸入
+  const me = L.seats.find((x) => x.seat === L.seat) || { seat: L.seat };
+  const first = !me.taken;
+  app.innerHTML = loginShell(first ? "第一次來，設定一組只有你知道的 PIN，下次登入要用。" : "歡迎回來，輸入你的 PIN。", `<form class="card" id="pinf" style="display:grid;gap:14px">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap"><h2>${esc(L.name)}・${me.seat} 號${me.nickname ? `　${esc(me.nickname)}` : ""}</h2><button class="btn ghost sm" type="button" data-act="lgback">換座號</button></div>
+    <label class="lbl">${first ? "設定 PIN（4 到 6 位數字）" : "PIN"}<input name="pin" class="bigin pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off"></label>
+    ${first ? `<label class="lbl">再輸入一次<input name="pin2" class="bigin pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off"></label>` : ""}${err}
+    <button class="btn seal" type="submit">${first ? "設定並登入" : "登入"}</button></form>`);
+  $("#pinf [name=pin]").focus();
+  $("#pinf").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const f = new FormData(e.target), cls = f.get("cls").trim().toUpperCase(), seat = f.get("seat").trim();
-    if (S.loginNeedPin && f.get("pin1") !== f.get("pin2")) return viewLogin("兩次輸入的 PIN 不一樣");
+    const f = new FormData(e.target), pin = String(f.get("pin")).trim();
+    if (!/^\d{4,6}$/.test(pin)) return viewLogin("PIN 要是 4 到 6 位數字");
+    if (first && pin !== String(f.get("pin2")).trim()) return viewLogin("兩次輸入的 PIN 不一樣");
+    const btn = e.target.querySelector("button[type=submit]"); btn.disabled = true; btn.textContent = "登入中…";
     try {
-      const r = await api("login", { classCode: cls, seat, secret: f.get("secret"), newPin: S.loginNeedPin ? f.get("pin1") : undefined });
-      store.set("token", r.token); store.set("lastLogin", { cls, seat }); S.loginNeedPin = false;
+      const r = await api("login", { classCode: L.code, seat: L.seat, pin });
+      store.set("token", r.token); store.set("lastLogin", { cls: L.code, seat: L.seat }); S.login = null;
       await openLobby();
-    } catch (err) {
-      if (err.status === 428) { S.loginNeedPin = true; return viewLogin("第一次登入：請設定你自己的 PIN"); }
-      viewLogin(err.message);
+    } catch (err2) {
+      if (err2.status === 409) return loadRoster(L.code, err2.message); // 座號剛被別人設定
+      viewLogin(err2.message);
     }
   });
 }
@@ -173,12 +212,12 @@ function viewLogin(msg = "") {
 async function openLobby() {
   stopPoll(); clearInterval(timerId);
   try {
-    const r = await api("me");
-    S.me = r.me; S.lobby = r;
+    const [r, board] = await Promise.all([api("me"), api("board").catch(() => null)]);
+    S.me = r.me; S.lobby = r; S.board = board;
     S.profile = { nick: r.me.nickname || "", av: r.me.avatar || S.profile.av };
     S.view = "lobby"; render();
   } catch (e) {
-    if (e.status === 401) { store.del("token"); S.view = "login"; return render(); }
+    if (e.status === 401) { store.del("token"); S.login = null; S.view = "login"; return render(); }
     app.innerHTML = `<main class="wrap home"><p class="card errs">${esc(e.message)}</p><button class="btn" data-act="home">重新整理</button></main>`;
   }
 }
@@ -202,11 +241,40 @@ function viewLobby() {
     <div id="avbox" class="hide" style="width:100%"></div>
   </section>
   ${running.length ? `<h2>進行中</h2><div class="scen-grid">${running.map(card).join("")}</div>` : ""}
+  ${boardBlock()}
   <h2>已完成的劇本</h2>
   ${done.length ? `<div class="scen-grid">${done.map(card).join("")}</div>` : `<p class="muted">還沒有完成的劇本。</p>`}
   <p class="foot">價格、新聞與公司資料皆取自真實歷史並附出處，商品名稱在劇本結束前經過改寫。漲跌顏色依台灣慣例，紅漲綠跌。本遊戲不使用真實金錢。士鈞老師設計</p></main>`;
   let tm = 0;
   $("#nick").addEventListener("input", (e) => { S.profile.nick = e.target.value.slice(0, 8); clearTimeout(tm); tm = setTimeout(saveProfile, 600); });
+}
+// 排行榜：本週榜（最近一次揭曉的劇本）與學期積分榜。前三名上頒獎台，其餘列表；長條依分數長出來
+function boardBlock() {
+  const B = S.board;
+  if (!B || (!B.week && !B.semester?.length)) return "";
+  const tab = B.week ? S.boardTab : "semester";
+  const who = (r) => (r.npc ? NPCAV[r.type] || NPCAV.dca : r.avatar || NPCAV.dca);
+  let rows, val, unit, note, title;
+  if (tab === "week") {
+    rows = B.week.rows; val = (r) => r.steady; unit = "穩健分"; title = `本週榜：${esc(B.week.title)}`;
+    note = "穩健分＝累積報酬 − 一半的最大回撤。「當年的人」與虛擬學生上榜但不占名次。";
+  } else {
+    rows = B.semester.map((r, k) => ({ ...r, rank: k + 1 })); val = (r) => r.total; unit = "積分"; title = `學期積分榜（已完成 ${B.count} 個劇本）`;
+    note = "每個劇本依名次給分：25、18、15、12、10、8、6、4、2、1。";
+  }
+  const humans = rows.filter((r) => r.rank != null);
+  const top = humans.slice(0, 3);
+  const max = Math.max(1, ...rows.map((r) => Math.abs(val(r))));
+  const me = rows.find((r) => r.me);
+  const fmt = (r) => (tab === "week" ? val(r).toFixed(1) : val(r));
+  return `<section class="card board">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2>${title}</h2>
+      ${B.week ? `<span class="seg"><button aria-pressed="${tab === "week"}" data-act="boardtab" data-v="week">本週榜</button><button aria-pressed="${tab === "semester"}" data-act="boardtab" data-v="semester">學期積分</button></span>` : ""}</div>
+    ${me && me.rank ? `<p class="mine">你目前第 <b class="num">${me.rank}</b> 名（共 ${humans.length} 人）・${unit} <b class="num">${fmt(me)}</b></p>` : ""}
+    <div class="podium">${[1, 0, 2].map((k) => { const r = top[k]; return r ? `<div class="pod p${k + 1} ${r.me ? "me" : ""}" style="--d:${k * 0.15}s">${avatar(who(r), k === 0 ? 68 : 54)}<b>${esc(r.name)}</b><span class="num">${fmt(r)}</span><i>${k + 1}</i></div>` : `<div class="pod p${k + 1} none"></div>`; }).join("")}</div>
+    <ol class="blist">${rows.map((r, k) => `<li class="${r.me ? "me" : ""} ${r.rank == null ? "ghost" : ""}" style="--d:${Math.min(k, 14) * 0.04}s"><span class="pos num">${r.rank ?? "－"}</span>${avatar(who(r), 30)}<span class="nm">${esc(r.name)}${r.npc ? `<small>當年的人</small>` : r.bot ? `<small>虛擬・${esc(E.BOT_STYLES[r.bot]?.name || "")}</small>` : ""}</span>
+      <span class="bar"><i class="${val(r) < 0 ? "neg" : ""}" style="--w:${(Math.abs(val(r)) / max * 100).toFixed(1)}%"></i></span><span class="num v">${fmt(r)}</span></li>`).join("")}</ol>
+    <p class="muted small">${note}</p></section>`;
 }
 const saveProfile = () => (ONLINE ? api("profile", { nickname: S.profile.nick, avatar: S.profile.av }).catch(() => {}) : store.set("profile", S.profile));
 
@@ -390,6 +458,33 @@ function tick() {
     else doSubmit(true);
   }
 }
+// 數字滾動：從 from 滾到 to。使用者要求減少動態時直接顯示結果
+const calm = () => { try { return matchMedia("(prefers-reduced-motion: reduce)").matches; } catch { return false; } };
+function countUp(el, from, to, fmt, ms = 1100) {
+  if (!el) return;
+  if (calm() || from === to) { el.textContent = fmt(to); return; }
+  const t0 = performance.now();
+  const step = (t) => {
+    const k = Math.min(1, (t - t0) / ms), e = 1 - Math.pow(1 - k, 3);
+    el.textContent = fmt(from + (to - from) * e);
+    if (k < 1 && el.isConnected) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+// 上一個時間點的當地貨幣報價（行情滾動的起點）
+function prevPx(p, i = g().i) {
+  const a = S.pack.start + i - 1;
+  if (a < 0 || p.px[a] == null) return null;
+  return p.px[a] * (p.currency === cur().code ? 1 : S.pack.fx[p.currency][a]);
+}
+// 跑馬燈：所有商品這一回合的漲跌，依漲跌幅由大到小
+function tickerHTML() {
+  const p = S.pack;
+  const items = p.products.map((x) => ({ x, ch: chg(x), px: E.price(p, x, g().i) })).filter((o) => o.ch != null && o.px > 0).sort((a, b) => b.ch - a.ch);
+  if (!items.length) return "";
+  const one = items.map((o) => `<span class="${dir(o.ch)}"><b>${esc(o.x.alias)}</b>${o.ch > 0 ? "▲" : o.ch < 0 ? "▼" : "－"}${Math.abs(o.ch).toFixed(1)}%</span>`).join("");
+  return `<div class="ticker" aria-hidden="true"><div class="track" style="--n:${items.length}">${one}${one}</div></div>`;
+}
 function showToast(html) {
   clearTimeout(toastId);
   $("#toast")?.remove();
@@ -426,7 +521,7 @@ function viewPlay() {
       <div class="kpi"><span>累積</span><b class="${dir(m.cum)}">${pct(m.cum)}</b></div>
       <button class="btn ghost sm" data-act="passbook">存摺</button>
       ${S.mode === "sandbox" ? `<span class="tag scam">平行時空</span>` : ""}
-    </div></div></div>
+    </div></div>${tickerHTML()}</div>
   <div class="wrap desk" data-m="${S.m}">
     <aside class="col c-quotes"><details open class="card" style="padding:0"><summary class="small muted" style="padding:8px 14px;cursor:pointer">行情表（${p.products.length} 檔）</summary><div class="qlist" id="qlist"></div></details></aside>
     <section class="col c-main"><div class="card" id="main"></div></section>
@@ -443,6 +538,7 @@ function viewPlay() {
   <nav class="mtabs" role="tablist">${[["quotes", "行情"], ["main", "看盤"], ["order", "下單"]].map(([k, t]) => `<button role="tab" aria-selected="${S.m === k}" data-act="mtab" data-v="${k}">${t}</button>`).join("")}</nav>
   <div class="suibar"><div class="wrap">${suiSVG("calm", 70)}<div class="bubble"><b>溫穗</b><p>${esc(my(p.rounds[st.i].sui.before))}</p></div></div></div>`;
   renderQuotes(); renderMain(); renderBasket(); renderHoldings(); updateSubmit();
+  S.fresh = false;
   $("#reason").addEventListener("input", (e) => { S.reasonDraft = e.target.value; updateSubmit(); saveRun(); });
   if (S.deadline) tick();
 }
@@ -451,17 +547,20 @@ function renderQuotes() {
   const p = S.pack, el = $("#qlist");
   if (!el) return;
   const cats = ["stock", "fund", "bond", "hedge", "trap", "crypto"];
+  let k = 0;
   el.innerHTML = cats.map((c) => {
     const list = p.products.filter((x) => x.category === c);
     if (!list.length) return "";
     return `<h3>${CAT[c]}</h3>` + list.map((x) => {
       const px = E.price(p, x, g().i), ch = chg(x);
       const dead = px === 0;
-      return `<button class="qrow ${dead ? "dead" : ""}" data-act="sel" data-id="${x.id}" aria-current="${S.sel === x.id}">
-        <span class="nm">${esc(x.alias)}${g().hold[x.id] ? `<i class="own" title="持有中"></i>` : ""}</span><span class="pr">${dead ? "下市" : fmtPx(px)}</span>
+      return `<button class="qrow ${dead ? "dead" : ""} ${S.fresh && !dead && ch ? "flash-" + dir(ch) : ""}" data-act="sel" data-id="${x.id}" aria-current="${S.sel === x.id}" style="--d:${(k++ * 0.045).toFixed(2)}s">
+        <span class="nm">${esc(x.alias)}${g().hold[x.id] ? `<i class="own" title="持有中"></i>` : ""}</span><span class="pr" ${S.fresh && !dead ? `data-roll="${x.id}"` : ""}>${dead ? "下市" : fmtPx(px)}</span>
         <span class="sec">${esc(x.sector)}${x.currency !== cur().code ? `・${blind() ? "外幣" : esc(x.currency)}` : ""}</span><span class="ch ${dir(ch)}">${dead ? "" : pct(ch)}</span></button>`;
     }).join("");
   }).join("");
+  // 剛收盤：報價從上一回合的數字滾到現在
+  el.querySelectorAll("[data-roll]").forEach((e, n) => { const x = E.product(p, e.dataset.roll), a = prevPx(x), b = E.price(p, x, g().i); if (a != null && b != null) setTimeout(() => countUp(e, a, b, fmtPx, 900), n * 45); });
 }
 
 function stars(val, key, x) {
@@ -654,16 +753,30 @@ function showSettle(r0, rep, auto) {
     const ok = c && (n.type === "signal") === (c === "signal");
     return `<div><span class="tag ${n.type}">${n.type === "signal" ? "會影響市場" : n.type === "scam" ? "詐騙" : "雜訊"}</span><span>${c ? (ok ? "✔ 判斷正確" : "✘ 判斷有誤") : "未判斷"}</span><span class="muted small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(my(n.t))}</span></div>`;
   }).join("");
+  // 全市場這一回合的漲跌：每檔一格，紅漲綠跌，顏色深淺依幅度，依序亮起
+  const moves = p.products.map((x) => { const a = E.price(p, x, r0), b = E.price(p, x, r1); return { x, ch: a > 0 && b != null ? (b / a - 1) * 100 : null, own: !!g().hold[x.id] || rep.contrib.some((c) => c.id === x.id) }; }).filter((o) => o.ch != null).sort((a, b) => b.ch - a.ch);
+  const big = Math.max(5, ...moves.map((o) => Math.abs(o.ch)));
+  const heat = `<div><h3 style="margin-bottom:6px">這一回合的市場</h3><div class="heat">${moves.map((o, k) => `<div class="tile ${dir(o.ch)} ${o.own ? "own" : ""}" style="--a:${(0.14 + 0.7 * Math.min(1, Math.abs(o.ch) / big)).toFixed(2)};--d:${(0.25 + k * 0.05).toFixed(2)}s"><span>${esc(o.x.alias)}</span><b class="num">${o.ch <= -99.9 ? "下市" : pct(o.ch, 1)}</b></div>`).join("")}</div>${moves.some((o) => o.own) ? `<p class="muted small" style="margin-top:4px">粗框是你持有的。</p>` : ""}</div>`;
+  // 全班名次（連線模式，收盤時由伺服器算好）
+  const sd = rep.standing;
+  const stand = sd ? `<div class="standing"><div class="srank"><span class="muted small">全班目前</span><div>第 <b class="num">${sd.rank}</b> 名<small>／${sd.n} 人</small></div>
+      <span class="sdelta ${sd.delta > 0 ? "up" : sd.delta < 0 ? "down" : "flat"}">${sd.delta > 0 ? `▲ 進步 ${sd.delta} 名` : sd.delta < 0 ? `▼ 退後 ${-sd.delta} 名` : "名次不變"}</span></div>
+    <ol class="slist">${sd.top.map((t, k) => `${k > 0 && sd.top[k - 1].rank != null && t.rank != null && t.rank - sd.top[k - 1].rank > 1 ? `<li class="gap">⋮</li>` : ""}<li class="${t.me ? "me" : ""} ${t.bot ? "ghost" : ""}" style="--d:${(0.5 + k * 0.08).toFixed(2)}s"><span class="num pos">${t.rank ?? "－"}</span>${avatar(t.avatar || NPCAV.dca, 26)}<span class="nm">${esc(t.name)}${t.bot ? "<small>虛擬</small>" : ""}</span><span class="num ${dir(t.cum)}">${pct(t.cum, 1)}</span></li>`).join("")}</ol></div>` : "";
   modal(`<div class="jump"><span>${esc(dlabel(p.start + r0))}</span><span class="arrow">→</span><span>${esc(dlabel(p.start + r1))}</span></div>
     <h2>${esc(my(round.label))}</h2>
     ${auto ? `<p class="tag scam">倒數結束，本回合視為觀望</p>` : ""}
     ${dead.map((x) => `<div class="delist"><span style="font-size:28px">■</span><div><b>${esc(x.alias)}　下市</b><div class="small">持有的股票變成壁紙。</div></div></div>`).join("")}
-    <div style="display:flex;gap:18px;align-items:flex-end;flex-wrap:wrap"><div><span class="muted small">本回合損益</span><div class="bigpnl ${dir(rep.pnl)}">${rep.pnl >= 0 ? "+" : "−"}${money(Math.abs(rep.pnl))}</div><span class="${dir(rep.pct)} num">${pct(rep.pct)}</span>${rep.dividends ? `<span class="muted small">　含配息 ${money(rep.dividends)}</span>` : ""}${rep.interest ? `<span class="muted small">　利息 ${money(rep.interest)}</span>` : ""}</div>
-      <div class="muted">總資產 <b class="num" style="color:var(--ink);font-size:20px">${money(rep.after)}</b></div></div>
-    ${rep.contrib.length ? `<table class="contrib"><tbody>${rep.contrib.slice(0, 6).map((c) => `<tr><td>${esc(E.product(p, c.id).alias)}</td><td class="num ${dir(c.ret)}">${pct(c.ret, 1)}</td><td class="num ${dir(c.pnl)}">${c.pnl >= 0 ? "+" : "−"}${money(Math.abs(c.pnl))}</td></tr>`).join("")}</tbody></table>` : ""}
+    <div class="settletop ${dir(rep.pnl)}"><div><span class="muted small">本回合損益</span><div class="bigpnl ${dir(rep.pnl)}" id="spnl">${rep.pnl >= 0 ? "+" : "−"}${money(0)}</div><span class="${dir(rep.pct)} num" id="spct">${pct(0)}</span>${rep.dividends ? `<span class="muted small">　含配息 ${money(rep.dividends)}</span>` : ""}${rep.interest ? `<span class="muted small">　利息 ${money(rep.interest)}</span>` : ""}
+        <div class="muted" style="margin-top:4px">總資產 <b class="num" style="color:var(--ink);font-size:20px" id="stot">${money(rep.before)}</b></div></div>${stand}</div>
+    ${heat}
+    ${rep.contrib.length ? `<div><h3 style="margin-bottom:6px">你的持股</h3><table class="contrib"><tbody>${rep.contrib.slice(0, 6).map((c) => `<tr><td>${esc(E.product(p, c.id).alias)}</td><td class="num ${dir(c.ret)}">${pct(c.ret, 1)}</td><td class="num ${dir(c.pnl)}">${c.pnl >= 0 ? "+" : "−"}${money(Math.abs(c.pnl))}</td></tr>`).join("")}</tbody></table></div>` : ""}
     <div><h3 style="margin-bottom:6px">新聞判讀揭曉</h3><div class="vlist">${verdicts}</div></div>
     <div style="display:flex;gap:12px;align-items:flex-end">${suiSVG(mood, 84)}<div class="bubble"><b>溫穗</b><p>${esc(my(round.sui.after))}</p></div></div>
     <div style="text-align:right"><button class="btn seal" data-act="continue">${g().done ? "劇本結束，翻牌" : "下一回合"}</button></div>`);
+  countUp($("#spnl"), 0, rep.pnl, (v) => `${rep.pnl >= 0 ? "+" : "−"}${money(Math.abs(v))}`, 1200);
+  countUp($("#spct"), 0, rep.pct, (v) => pct(v), 1200);
+  countUp($("#stot"), rep.before, rep.after, (v) => money(v), 1200);
+  S.fresh = true;
 }
 
 function finishRun() {
@@ -695,11 +808,10 @@ function viewReveal() {
 }
 
 // ---------- 開榜 ----------
-const NPCAV = { dca: { skin: 0, hair: 4, hc: 0, acc: 1, bg: 2, shirt: 0 }, allin: { skin: 1, hair: 0, hc: 3, acc: 2, bg: 1, shirt: 2 }, cash: { skin: 3, hair: 2, hc: 4, acc: 1, bg: 3, shirt: 3 }, scam: { skin: 2, hair: 1, hc: 1, acc: 0, bg: 5, shirt: 1 } };
 function rankRows() {
   const p = S.pack;
   if (S.online && S.mode === "live" && S.ranking) {
-    const rows = S.ranking.rows.map((r) => ({ me: r.id === S.me?.id, name: r.name, av: r.npc ? NPCAV[r.type] || NPCAV.dca : r.avatar || NPCAV.dca, desc: r.npc ? r.desc : r.id === S.me?.id ? "你" : "同學", value: r.value, cum: r.cum, mdd: r.mdd, steady: r.steady, npc: r.npc }));
+    const rows = S.ranking.rows.map((r) => ({ me: r.id === S.me?.id, name: r.name, av: r.npc ? NPCAV[r.type] || NPCAV.dca : r.avatar || NPCAV.dca, desc: r.npc ? r.desc : r.bot ? `虛擬學生・${E.BOT_STYLES[r.bot]?.name || ""}` : r.id === S.me?.id ? "你" : "同學", value: r.value, cum: r.cum, mdd: r.mdd, steady: r.steady, npc: r.npc || !!r.bot }));
     rows.sort((a, b) => b[S.rankBy] - a[S.rankBy]);
     return rows;
   }
@@ -719,7 +831,7 @@ function viewRank() {
   app.innerHTML = `<main class="wrap reveal">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h1>開榜</h1>
       <span class="seg"><button aria-pressed="${S.rankBy === "steady"}" data-act="rankby" data-v="steady">穩健分</button><button aria-pressed="${S.rankBy === "cum"}" data-act="rankby" data-v="cum">累積報酬</button></span></div>
-    <p class="muted">${S.online && S.mode === "live" ? "全班同學和四位「當年的人」一起上榜（當年的人不占名次）。" : "和你一起走過這段歷史的，還有四位「當年的人」。"}名次從最後一名開始揭曉。</p>
+    <p class="muted">${S.online && S.mode === "live" ? "全班同學、虛擬學生和「當年的人」一起上榜（只有同學占名次）。" : "和你一起走過這段歷史的，還有四位「當年的人」。"}名次從最後一名開始揭曉。</p>
     <div class="card scroll"><table class="rank"><thead><tr><th>名次</th><th>投資人</th><th>累積報酬</th><th>最大回撤</th><th>穩健分</th><th>終值</th></tr></thead><tbody>
     ${rows.map((r, k) => { const vis = k >= n - shown; const pos = rows.slice(0, k + 1).filter((x) => !x.npc).length; return `<tr class="${r.me ? "me" : ""} ${vis ? "show" : "hidden"}"><td class="pos">${vis ? (r.npc ? "－" : pos) : "?"}</td><td><span class="person">${avatar(r.av, 36)}<span><b>${esc(r.name)}</b><br><span class="muted small">${esc(r.desc)}</span></span></span></td>
       <td class="num ${dir(r.cum)}">${pct(r.cum, 1)}</td><td class="num down">${r.mdd.toFixed(1)}%</td><td class="num"><b>${r.steady.toFixed(1)}</b></td><td class="num">${money(r.value)}</td></tr>`; }).join("")}
@@ -820,7 +932,11 @@ document.addEventListener("click", async (e) => {
     case "pick": return pick(t.dataset.code);
     case "home": clearInterval(timerId); stopPoll(); if (ONLINE) { S.mode = "live"; S.online = null; return openLobby(); } S.view = "home"; await loadIndex(); return render();
     case "enter": try { await enterSession(t.dataset.id); render(); if (S.view === "play") beginRound(); } catch (err) { showToast(`<b>無法進入</b>${esc(err.message)}`); } return;
-    case "logout": store.del("token"); S.me = null; S.view = "login"; return render();
+    case "logout": store.del("token"); S.me = null; S.login = null; S.view = "login"; return render();
+    case "lgseat": S.login.seat = +v; return viewLogin();
+    case "lgback": S.login.seat = null; return loadRoster(S.login.code);
+    case "lgclass": store.del("lastLogin"); try { history.replaceState(null, "", location.pathname); } catch {} S.login = { code: "", manual: true }; return viewLogin();
+    case "boardtab": S.boardTab = v; { const el = $(".board"); if (el) el.outerHTML = boardBlock(); } return;
     case "go":
       if (S.online && S.mode === "live") { store.set("intro." + S.online.id, 1); S.view = "play"; render(); return beginRound(); }
       return startPlay(S.pack.code, null);
@@ -880,6 +996,9 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#over
 
 document.body.insertAdjacentHTML("afterbegin", AVCLIP);
 if (ONLINE) {
+  // 網址帶了別班的代碼：以連結為準，重新登入
+  const uc = urlCode(), ll = store.get("lastLogin");
+  if (uc && ll && ll.cls !== uc) store.del("token");
   if (store.get("token")) await openLobby(); else { S.view = "login"; render(); }
 } else {
   await loadIndex();

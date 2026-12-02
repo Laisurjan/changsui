@@ -65,4 +65,38 @@ for (const meta of idx) {
     assert.deepEqual(rows.filter((r) => !r.npc).map((r) => r.rank).sort(), [1, 2]);
     assert.ok(Array.isArray(badges.a));
   });
+
+  test(`劇本 ${meta.code}：虛擬學生六種風格都能走完，上榜但不占名次`, () => {
+    const p = JSON.parse(fs.readFileSync(new URL(`${meta.code}.json`, dir)));
+    const styles = Object.keys(E.BOT_STYLES);
+    const bots = Object.fromEntries(styles.map((s) => ["bot-" + s, s]));
+    const who = [{ id: "a", name: "甲" }, { id: "b", name: "乙" }, ...styles.map((s) => ({ id: "bot-" + s, name: s, bot: s }))];
+    let states = Object.fromEntries(who.map((x) => [x.id, E.newGame(p)]));
+    const fund = p.products.find((q) => q.category === "fund");
+    states.a = E.submit(p, states.a, [{ id: fund.id, side: "buy", qty: 10 }], { reason: "分散配置" });
+    for (let r = 0; r < 8; r++) {
+      // 虛擬學生只能看到「到今天為止」的資料：用裁切後的資料包算出來的委託必須和完整資料包一樣
+      const v = C.visiblePack(p, r, { showYears: true });
+      for (const s of styles) assert.deepEqual(E.botOrders(v, states["bot-" + s], s), E.botOrders(p, states["bot-" + s], s), `${s} 第 ${r} 回合用到了未來資料`);
+      const next = C.closeRound(p, states, {}, bots).states;
+      const st = C.standings(p, who, states, next);
+      assert.deepEqual(Object.keys(st).sort(), ["a", "b"], "虛擬學生沒有自己的名次報告");
+      assert.deepEqual([st.a.rank, st.b.rank].sort(), [1, 2]);
+      assert.equal(st.a.n, 2);
+      assert.ok(st.a.top.some((x) => x.me) && st.a.top.length <= 8);
+      states = next;
+    }
+    for (const s of styles) {
+      const b = states["bot-" + s];
+      assert.ok(b.done && b.submits.every((x) => !x.auto), `${s} 沒走完`);
+      assert.ok(b.cash >= -1e-6, `${s} 現金為負`);
+      assert.ok(!b.trades.some((t) => ["trap", "crypto"].includes(t.category)), `${s} 買了陷阱或高波動商品`);
+    }
+    for (const s of ["dca", "spread", "chase", "dip", "allin"]) assert.ok(states["bot-" + s].trades.length > 0, `${s} 完全沒有交易`);
+    const { rows, badges } = C.ranking(p, who.map((x) => ({ ...x, state: states[x.id] })));
+    assert.equal(rows.length, who.length + p.npcs.length);
+    assert.deepEqual(rows.filter((r) => r.rank != null).map((r) => r.id).sort(), ["a", "b"]);
+    assert.ok(rows.filter((r) => r.bot).every((r) => r.rank == null && r.points == null));
+    assert.deepEqual(Object.keys(badges).sort(), ["a", "b"]);
+  });
 }
