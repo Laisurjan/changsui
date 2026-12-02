@@ -67,3 +67,15 @@ ${mouth}
 }
 export const AFEI = {skin:2,hair:3,hc:3,acc:4,bg:5,shirt:3};
 export const AVCLIP = '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><clipPath id="avclip"><circle cx="32" cy="32" r="32"/></clipPath></defs></svg>';
+
+// 引導角色：顧霆琛（總裁，開盤前出場）與沈墨寒（總裁特助，收盤後出場）。圖檔在 img/guide/，由生圖工具繪製。
+// mood 沿用舊的五種（calm／happy／excited／worry／think），對應到各自的表情圖。
+const GUIDE = {
+  ceo: { calm: 'cold', happy: 'smirk', excited: 'smirk', worry: 'angry', think: 'cold' },
+  sec: { calm: 'push', happy: 'cold', excited: 'push', worry: 'sigh', think: 'cold' },
+};
+export const GUIDE_NAME = { ceo: '顧霆琛', sec: '沈墨寒' };
+export function guide(who = 'ceo', mood = 'calm', w = 100) {
+  const f = `${who}_${(GUIDE[who] || GUIDE.ceo)[mood] || 'cold'}`;
+  return `<span class="guide guide-${who}" style="width:${w}px;height:${Math.round(w * 1.2)}px"><img src="img/guide/${f}.webp" alt="${GUIDE_NAME[who] || ''}" width="640" height="960" decoding="async"></span>`;
+}

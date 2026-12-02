@@ -138,7 +138,7 @@ function drawControl() {
     <section class="card" style="display:grid;gap:10px"><h2>備課：本回合新聞類型（只有老師看得到）</h2>
       <ul class="news">${r.news.map((n, j) => `<li><div class="src"><span class="tag ${prep.news[j]}">${prep.news[j] === "signal" ? "訊號" : prep.news[j] === "scam" ? "詐騙" : "雜訊"}</span><span>${esc(n.src)}</span></div><div>${esc(n.t)}</div></li>`).join("")}</ul>
       ${r.extra ? `<div class="extra"><b>號外</b><p>${esc(r.extra.t)}</p></div>` : ""}
-      <div class="quotebox"><p>穗穗開場：${esc(r.sui.before)}</p></div>
+      <div class="quotebox"><p>顧總開場：${esc(r.sui.before)}</p></div>
     </section></div>
     ${stats ? statsBlock(stats) : ""}
     <section class="card"><h2>學生理由（本回合已送出者）</h2><table class="t"><thead><tr><th>座號</th><th>暱稱</th><th>理由</th><th>累積</th></tr></thead><tbody>${real.filter((x) => x.submitted).map((x) => `<tr><td>${x.seat}</td><td>${esc(x.nickname)}</td><td>${esc(x.reason)}</td><td class="n">${x.cum != null ? x.cum.toFixed(1) + "%" : ""}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">還沒有人送出</td></tr>`}</tbody></table></section>`;

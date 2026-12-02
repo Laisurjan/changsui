@@ -3,7 +3,7 @@
 // 單機模式（沒有設定）：讀本機 game/packs/，供老師備課與開發測試。
 import * as E from "./engine.js";
 import { CONFIG } from "./config.js";
-import { avatar, suiSVG, AFEI, AVCLIP, SKIN, HAIRC, BGS, SHIRT, HAIRS, ACCS } from "./art.js";
+import { avatar, guide, AFEI, AVCLIP, SKIN, HAIRC, BGS, SHIRT, HAIRS, ACCS } from "./art.js";
 import { lineChart, spark } from "./chart.js";
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -113,10 +113,10 @@ function viewHome() {
   const pr = S.profile;
   const total = S.index.reduce((a, s) => a + (recs[s.code] ? 1 : 0), 0);
   app.innerHTML = `<main class="wrap home">
-  <div class="hero">${suiSVG("happy", 120)}
+  <div class="hero">${guide("ceo", "happy", 120)}
     <div style="display:grid;gap:10px">
       <div style="display:flex;gap:12px;align-items:center"><span class="seal-mark">商</span><h1>花商投資教室</h1></div>
-      <div class="bubble"><b>溫穗・時光機引導員</b><p>每一個劇本，都是一段真的發生過的歷史。你只會知道當時的人知道的事，結局要走完才揭曉。</p></div>
+      <div class="bubble"><b>顧霆琛・花商集團總裁</b><p>每一個劇本，都是一段真的發生過的歷史。你只會知道當時的人知道的事。結局？走完，我才告訴你。</p></div>
     </div>
   </div>
   <section class="card profile">
@@ -146,8 +146,8 @@ function viewHome() {
 // 老師給的連結長這樣：…/game/?c=班級代碼。學生不用打代碼，點自己的座號、第一次自己設 PIN。
 const urlCode = () => { try { return (new URLSearchParams(location.search).get("c") || "").trim().toUpperCase(); } catch { return ""; } };
 const loginShell = (say, body) => `<main class="wrap home loginpage">
-  <div class="hero">${suiSVG("happy", 104)}<div style="display:grid;gap:10px"><div style="display:flex;gap:12px;align-items:center"><span class="seal-mark">商</span><h1>花商投資教室</h1></div>
-    <div class="bubble"><b>溫穗</b><p>${say}</p></div></div></div>${body}
+  <div class="hero">${guide("ceo", "calm", 104)}<div style="display:grid;gap:10px"><div style="display:flex;gap:12px;align-items:center"><span class="seal-mark">商</span><h1>花商投資教室</h1></div>
+    <div class="bubble"><b>顧霆琛</b><p>${say}</p></div></div></div>${body}
   <p class="foot">PIN 只有你自己知道，忘記了請找老師重設。士鈞老師設計</p></main>`;
 
 async function loadRoster(code, msg = "") {
@@ -168,16 +168,16 @@ function viewLogin(msg = "") {
   if (!L.seats && !L.loading) {
     const code = L.manual ? "" : urlCode() || last.cls || "";
     if (code) { loadRoster(code); return; }
-    app.innerHTML = loginShell("掃老師投影的 QR code 最快。沒辦法掃的話，輸入黑板上的班級代碼。", `<form class="card" id="codef" style="display:grid;gap:12px">
+    app.innerHTML = loginShell("掃老師投影的 QR code，這是最快的路。掃不了？那就輸入黑板上的班級代碼。", `<form class="card" id="codef" style="display:grid;gap:12px">
       <label class="lbl">班級代碼<input name="cls" class="bigin" autocomplete="off" autocapitalize="characters" maxlength="8" placeholder="6 個英數字"></label>${err}
       <button class="btn seal" type="submit">下一步</button></form>`);
     $("#codef").addEventListener("submit", (e) => { e.preventDefault(); const c = new FormData(e.target).get("cls").trim().toUpperCase(); if (c) loadRoster(c); });
     return;
   }
-  if (L.loading) { app.innerHTML = loginShell("正在找你的班級…", `<p class="card muted">載入中…</p>`); return; }
+  if (L.loading) { app.innerHTML = loginShell("別急。我正在找你的班級。", `<p class="card muted">載入中…</p>`); return; }
   // 2. 選座號
   if (!L.seat) {
-    app.innerHTML = loginShell("先登入，時光機才知道要載誰。點你的座號。", `<section class="card" style="display:grid;gap:12px">
+    app.innerHTML = loginShell("我的時光機，不載來路不明的人。點你的座號。", `<section class="card" style="display:grid;gap:12px">
       <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap"><h2>${esc(L.name)}</h2><button class="btn ghost sm" data-act="lgclass">不是這一班</button></div>${err}
       ${L.seats.length ? `<div class="seatgrid">${L.seats.map((x) => `<button class="seatbtn ${x.taken ? "taken" : ""} ${String(last.seat) === String(x.seat) && last.cls === L.code ? "last" : ""}" data-act="lgseat" data-v="${x.seat}"><b>${x.seat}</b><span>${esc(x.nickname || (x.taken ? "已啟用" : "\u00a0"))}</span></button>`).join("")}</div>
       <p class="muted small">找不到自己的座號請跟老師說。${last.cls === L.code && last.seat ? `這台裝置上次登入的是 ${esc(last.seat)} 號。` : ""}</p>` : `<p class="muted">老師還沒有建立這一班的名單。</p>`}</section>`);
@@ -186,7 +186,7 @@ function viewLogin(msg = "") {
   // 3. PIN：第一次是設定，之後是輸入
   const me = L.seats.find((x) => x.seat === L.seat) || { seat: L.seat };
   const first = !me.taken;
-  app.innerHTML = loginShell(first ? "第一次來，設定一組只有你知道的 PIN，下次登入要用。" : "歡迎回來，輸入你的 PIN。", `<form class="card" id="pinf" style="display:grid;gap:14px">
+  app.innerHTML = loginShell(first ? "第一次來？設一組只有你知道的 PIN。記好，下次我只認它。" : "你回來了。輸入你的 PIN。", `<form class="card" id="pinf" style="display:grid;gap:14px">
     <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap"><h2>${esc(L.name)}・${me.seat} 號${me.nickname ? `　${esc(me.nickname)}` : ""}</h2><button class="btn ghost sm" type="button" data-act="lgback">換座號</button></div>
     <label class="lbl">${first ? "設定 PIN（4 到 6 位數字）" : "PIN"}<input name="pin" class="bigin pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off"></label>
     ${first ? `<label class="lbl">再輸入一次<input name="pin2" class="bigin pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off"></label>` : ""}${err}
@@ -230,8 +230,8 @@ function viewLobby() {
     <div class="yr"><span style="font-size:${s.range ? 40 : 30}px">${esc(s.range || (s.fog === "blind" ? "？？？？" : "未知的年代"))}</span><small>${esc(s.title || "時光機已就位")}</small></div>
     <div class="body"><div class="who">身分：${esc(s.who)}</div><div>${s.status === "running" ? "點這裡進入" : "翻牌、開榜與覆盤"}</div></div></button>`;
   app.innerHTML = `<main class="wrap home">
-  <div class="hero">${suiSVG("happy", 100)}<div style="display:grid;gap:10px"><div style="display:flex;gap:12px;align-items:center"><span class="seal-mark">商</span><h1>花商投資教室</h1></div>
-    <div class="bubble"><b>溫穗</b><p>${running.length ? "老師已經打開時光機了，點進去就能出發。" : "現在沒有進行中的劇本，可以回顧之前的覆盤。"}</p></div></div></div>
+  <div class="hero">${guide("ceo", "happy", 100)}<div style="display:grid;gap:10px"><div style="display:flex;gap:12px;align-items:center"><span class="seal-mark">商</span><h1>花商投資教室</h1></div>
+    <div class="bubble"><b>顧霆琛</b><p>${running.length ? "時光機已經為你發動了。點進去，別讓我等。" : "現在沒有進行中的劇本。去回顧之前的覆盤，我要看到你有進步。"}</p></div></div></div>
   <section class="card profile">
     ${avatar(pr.av, 56)}
     <span><b>${esc(L.cls.name)}・${L.me.seat} 號</b></span>
@@ -386,7 +386,7 @@ function viewIntro() {
   const months = id.salary ? Math.round(p.capital / id.salary) : null;
   app.innerHTML = `<main class="wrap intro">
   <div class="timewarp">${hy() ? `<span style="font-size:.55em">${packRange(p)}的某一天</span>` : new Date(p.dates[p.start]).getFullYear()}</div>
-  <div class="hero">${suiSVG("calm", 104)}<div class="bubble"><b>溫穗</b><p>${esc(my(p.rounds[0].sui.before))}</p></div></div>
+  <div class="hero">${guide("ceo", "calm", 104)}<div class="bubble"><b>顧霆琛</b><p>${esc(my(p.rounds[0].sui.before))}</p></div></div>
   <div class="igrid">
     <section class="card idcard"><h2>你的身分</h2><dl>
       <dt>身分</dt><dd>${esc(id.who)}${id.age ? `，${id.age} 歲` : ""}</dd>
@@ -536,7 +536,7 @@ function viewPlay() {
     </aside>
   </div>
   <nav class="mtabs" role="tablist">${[["quotes", "行情"], ["main", "看盤"], ["order", "下單"]].map(([k, t]) => `<button role="tab" aria-selected="${S.m === k}" data-act="mtab" data-v="${k}">${t}</button>`).join("")}</nav>
-  <div class="suibar"><div class="wrap">${suiSVG("calm", 70)}<div class="bubble"><b>溫穗</b><p>${esc(my(p.rounds[st.i].sui.before))}</p></div></div></div>`;
+  <div class="suibar"><div class="wrap">${guide("ceo", "calm", 70)}<div class="bubble"><b>顧霆琛</b><p>${esc(my(p.rounds[st.i].sui.before))}</p></div></div></div>`;
   renderQuotes(); renderMain(); renderBasket(); renderHoldings(); updateSubmit();
   S.fresh = false;
   $("#reason").addEventListener("input", (e) => { S.reasonDraft = e.target.value; updateSubmit(); saveRun(); });
@@ -771,7 +771,7 @@ function showSettle(r0, rep, auto) {
     ${heat}
     ${rep.contrib.length ? `<div><h3 style="margin-bottom:6px">你的持股</h3><table class="contrib"><tbody>${rep.contrib.slice(0, 6).map((c) => `<tr><td>${esc(E.product(p, c.id).alias)}</td><td class="num ${dir(c.ret)}">${pct(c.ret, 1)}</td><td class="num ${dir(c.pnl)}">${c.pnl >= 0 ? "+" : "−"}${money(Math.abs(c.pnl))}</td></tr>`).join("")}</tbody></table></div>` : ""}
     <div><h3 style="margin-bottom:6px">新聞判讀揭曉</h3><div class="vlist">${verdicts}</div></div>
-    <div style="display:flex;gap:12px;align-items:flex-end">${suiSVG(mood, 84)}<div class="bubble"><b>溫穗</b><p>${esc(my(round.sui.after))}</p></div></div>
+    <div style="display:flex;gap:12px;align-items:flex-end">${guide("sec", mood, 84)}<div class="bubble"><b>沈墨寒・總裁特助</b><p>${esc(my(round.sui.after))}</p></div></div>
     <div style="text-align:right"><button class="btn seal" data-act="continue">${g().done ? "劇本結束，翻牌" : "下一回合"}</button></div>`);
   countUp($("#spnl"), 0, rep.pnl, (v) => `${rep.pnl >= 0 ? "+" : "−"}${money(Math.abs(v))}`, 1200);
   countUp($("#spct"), 0, rep.pct, (v) => pct(v), 1200);
@@ -795,7 +795,7 @@ function viewReveal() {
   const yr = `${new Date(p.dates[p.start]).getFullYear()}–${new Date(p.dates[p.start + 8]).getFullYear()}`;
   const ret = (x) => { const a = E.price(p, x, 0), b = E.price(p, x, 8); return a ? (b / a - 1) * 100 : null; };
   app.innerHTML = `<main class="wrap reveal">
-    <div class="hero">${suiSVG("excited", 106)}<div class="bubble"><b>溫穗</b><p>${esc(my(p.rounds[8].sui.after))}　現在，讓我們把每一張牌翻過來。</p></div></div>
+    <div class="hero">${guide("sec", "excited", 106)}<div class="bubble"><b>沈墨寒・總裁特助</b><p>${esc(my(p.rounds[8].sui.after))}　現在，請把每一張牌翻過來。顧總在等。</p></div></div>
     ${hy() || S.yearShown ? `<section class="card" style="text-align:center;display:grid;gap:10px;justify-items:center">${S.yearShown ? `<div class="yearreveal">${yr}</div><h2>${esc(p.title)}</h2>` : `<h2>${blind() ? "你剛剛走過的，是哪一年、哪個國家？" : "你剛剛走過的，是哪一年？"}</h2><button class="btn seal" data-act="year">揭曉年代</button>`}</section>` : ""}
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2>翻牌：這 ${p.products.length} 檔商品的真實身分</h2><button class="btn ghost sm" data-act="flipall">全部翻開</button></div>
     <div class="flipgrid">${p.products.map((x) => {
