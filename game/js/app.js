@@ -795,7 +795,7 @@ function viewReveal() {
   const yr = `${new Date(p.dates[p.start]).getFullYear()}–${new Date(p.dates[p.start + 8]).getFullYear()}`;
   const ret = (x) => { const a = E.price(p, x, 0), b = E.price(p, x, 8); return a ? (b / a - 1) * 100 : null; };
   app.innerHTML = `<main class="wrap reveal">
-    <div class="hero">${suiSVG("calm", 100)}<div class="bubble"><b>溫穗</b><p>${esc(my(p.rounds[8].sui.after))}　現在，讓我們把每一張牌翻過來。</p></div></div>
+    <div class="hero">${suiSVG("excited", 106)}<div class="bubble"><b>溫穗</b><p>${esc(my(p.rounds[8].sui.after))}　現在，讓我們把每一張牌翻過來。</p></div></div>
     ${hy() || S.yearShown ? `<section class="card" style="text-align:center;display:grid;gap:10px;justify-items:center">${S.yearShown ? `<div class="yearreveal">${yr}</div><h2>${esc(p.title)}</h2>` : `<h2>${blind() ? "你剛剛走過的，是哪一年、哪個國家？" : "你剛剛走過的，是哪一年？"}</h2><button class="btn seal" data-act="year">揭曉年代</button>`}</section>` : ""}
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2>翻牌：這 ${p.products.length} 檔商品的真實身分</h2><button class="btn ghost sm" data-act="flipall">全部翻開</button></div>
     <div class="flipgrid">${p.products.map((x) => {
