@@ -1,56 +1,188 @@
-/* 花商投資教室 2.0：沿用 1.0 存摺意象（紙色、藏青、印章紅），擴充為模擬券商 */
+/* 花商投資教室 2.0：時光證券營業廳 × 歷史存摺手札（紙色、藏青、印章紅、古銅金） */
 :root{
-  --bg:#edf0ec; --surface:#fbfcfa; --surface2:#f3f5f1; --ink:#1c2420; --muted:#56635c; --line:#d2dad4;
-  --brand:#24407a; --brand-soft:#e2e8f4; --on-brand:#ffffff;
-  --seal:#c23d2b; --up:#cf3229; --down:#13814d; --gold:#9c7116; --warn:#b26b00;
-  --c1:#2f6bd6; --c2:#7a52c7; --c3:#2a9d8f; --c4:#c9a227; --c5:#5c7a99; --c6:#e8743b; --c7:#a3aaa6;
+  --bg:#eeeae0; --bg2:#e4dfd2; --surface:#fcfaf5; --surface2:#f4f0e6; --ink:#1a2220; --muted:#56605a; --line:#d1cab9; --line-strong:#b6ae9b;
+  --brand:#1f3b70; --brand-deep:#14284e; --brand-soft:#e1e8f5; --on-brand:#ffffff;
+  --seal:#c63827; --seal-deep:#962418;
+  --up:#d42b23; --down:#12854d; --gold:#b38119; --gold-soft:#f8edd2; --warn:#b26800;
+  --c1:#2b68d4; --c2:#7a52c7; --c3:#1f9688; --c4:#c79b1e; --c5:#557294; --c6:#e46d34; --c7:#969e99;
   --font-display:"Huninn","Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;
+  --font-serif:"Noto Serif TC","Songti TC","PMingLiU",serif;
   --font-body:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;
   --font-data:"DotGothic16","Noto Sans Mono",ui-monospace,monospace;
-  --shadow:0 10px 30px rgba(20,30,25,.14);
+  --radius:14px;
+  --shadow:0 12px 32px rgba(22,28,24,.14),0 2px 6px rgba(22,28,24,.06);
+  --shadow-sm:0 3px 10px rgba(22,28,24,.08),0 1px 2px rgba(22,28,24,.05);
+  --paper-tex:url("../img/paper-grain.svg");
+  --era-accent:var(--brand);
+  --era-bg-tint:rgba(31,59,112,.045);
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
-    --bg:#111613; --surface:#19201c; --surface2:#141a17; --ink:#e5ebe7; --muted:#9fada5; --line:#2d3732;
-    --brand:#93abe3; --brand-soft:#1f2a42; --on-brand:#0f1520;
-    --seal:#e86a54; --up:#f2655c; --down:#40c283; --gold:#dcb259; --warn:#e3a24a; color-scheme:dark;
-    --shadow:0 10px 30px rgba(0,0,0,.5);
+    --bg:#111518; --bg2:#0c0f12; --surface:#1a2127; --surface2:#141a1f; --ink:#ecefe9; --muted:#9fb0a8; --line:#2d3840; --line-strong:#3f4d57;
+    --brand:#8fb2f2; --brand-deep:#5b82cc; --brand-soft:#1e2c44; --on-brand:#0d1421;
+    --seal:#ec6753; --seal-deep:#b8402e;
+    --up:#ff645b; --down:#36cf86; --gold:#e2b857; --gold-soft:#2d2616; --warn:#e8a648; color-scheme:dark;
+    --shadow:0 16px 38px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.35);
+    --shadow-sm:0 4px 12px rgba(0,0,0,.36);
+    --era-bg-tint:rgba(143,178,242,.06);
   }
 }
 :root[data-theme="dark"]{
-  --bg:#111613; --surface:#19201c; --surface2:#141a17; --ink:#e5ebe7; --muted:#9fada5; --line:#2d3732;
-  --brand:#93abe3; --brand-soft:#1f2a42; --on-brand:#0f1520;
-  --seal:#e86a54; --up:#f2655c; --down:#40c283; --gold:#dcb259; --warn:#e3a24a; color-scheme:dark;
-  --shadow:0 10px 30px rgba(0,0,0,.5);
+  --bg:#111518; --bg2:#0c0f12; --surface:#1a2127; --surface2:#141a1f; --ink:#ecefe9; --muted:#9fb0a8; --line:#2d3840; --line-strong:#3f4d57;
+  --brand:#8fb2f2; --brand-deep:#5b82cc; --brand-soft:#1e2c44; --on-brand:#0d1421;
+  --seal:#ec6753; --seal-deep:#b8402e;
+  --up:#ff645b; --down:#36cf86; --gold:#e2b857; --gold-soft:#2d2616; --warn:#e8a648; color-scheme:dark;
+  --shadow:0 16px 38px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.35);
+  --shadow-sm:0 4px 12px rgba(0,0,0,.36);
+  --era-bg-tint:rgba(143,178,242,.06);
 }
+
+/* ---------- 年代氛圍主題（淺色／深色同步切換，不洩漏確切年份） ---------- */
+/* 1920s Art Deco：報紙暖黃、古銅金、雙線框 */
+:root[data-era="classic"]{
+  --bg:#ebe3d1; --bg2:#dfd5be; --surface:#fbf6ea; --surface2:#f2ead8; --line:#cabda2; --line-strong:#a49474;
+  --brand:#3b352c; --brand-deep:#24201a; --brand-soft:#ebe2ce; --era-accent:#9e711a; --era-bg-tint:rgba(158,113,26,.09);
+}
+/* 1970s 復古帳簿：暖米紙、橄欖古銅 */
+:root[data-era="retro"]{
+  --bg:#ebe7db; --bg2:#dfd8c8; --surface:#faf8f0; --surface2:#f0ece0; --line:#cbc4b0; --line-strong:#a79e88;
+  --brand:#4f3e2e; --brand-deep:#36291e; --brand-soft:#ece5d5; --era-accent:#8d5b2d; --era-bg-tint:rgba(141,91,45,.08);
+}
+/* 80–90s 券商營業廳：微冷米紙、深靛藍、霓虹金 */
+:root[data-era="crt"]{
+  --bg:#e7ecf2; --bg2:#dae1eb; --surface:#f9fbfe; --surface2:#eef2f8; --line:#c3cede; --line-strong:#98a9c4;
+  --brand:#283c7a; --brand-deep:#1a2854; --brand-soft:#dde5f6; --era-accent:#7a4bb8; --era-bg-tint:rgba(122,75,184,.07);
+}
+/* 2000s 經典存摺與交易大廳：溫潤紙色、花商藏青 */
+:root[data-era="floor"]{
+  --bg:#eceae2; --bg2:#e1ded2; --surface:#fcfbf7; --surface2:#f2f0e8; --line:#ccc8bc; --line-strong:#a8a394;
+  --brand:#1f3b70; --brand-deep:#14284e; --brand-soft:#e1e8f5; --era-accent:#1f3b70; --era-bg-tint:rgba(31,59,112,.06);
+}
+/* 2010–2020s 現代電子盤：俐落冷紙、青碧科技感 */
+:root[data-era="modern"]{
+  --bg:#e8eff0; --bg2:#dce6e8; --surface:#fafdfd; --surface2:#eff5f6; --line:#c4d4d7; --line-strong:#9bb3b8;
+  --brand:#185a6e; --brand-deep:#0f3f4e; --brand-soft:#ddf0f4; --era-accent:#1c7d88; --era-bg-tint:rgba(24,90,110,.07);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"])[data-era="classic"]{
+    --bg:#151310; --bg2:#0e0c0a; --surface:#201c17; --surface2:#191612; --line:#3a3329; --brand:#e2be76; --brand-deep:#b58e40; --brand-soft:#2d261a; --on-brand:#18130a; --era-accent:#e2be76;
+  }
+  :root:not([data-theme="light"])[data-era="retro"]{
+    --bg:#141410; --bg2:#0d0d0a; --surface:#1f1e18; --surface2:#181712; --line:#38352a; --brand:#d6ab74; --brand-deep:#a67c46; --brand-soft:#2c251c; --on-brand:#17120b; --era-accent:#d6ab74;
+  }
+  :root:not([data-theme="light"])[data-era="crt"]{
+    --bg:#10131c; --bg2:#0a0c13; --surface:#181e2c; --surface2:#131824; --line:#2d3650; --brand:#9cb4ff; --brand-deep:#6582db; --brand-soft:#212945; --on-brand:#0c1120; --era-accent:#c49bff;
+  }
+  :root:not([data-theme="light"])[data-era="modern"]{
+    --bg:#0f1618; --bg2:#0a1012; --surface:#162226; --surface2:#121b1f; --line:#283c42; --brand:#6ad0e0; --brand-deep:#369aab; --brand-soft:#182f36; --on-brand:#09171a; --era-accent:#6ad0e0;
+  }
+}
+:root[data-theme="dark"][data-era="classic"]{
+  --bg:#151310; --bg2:#0e0c0a; --surface:#201c17; --surface2:#191612; --line:#3a3329; --brand:#e2be76; --brand-deep:#b58e40; --brand-soft:#2d261a; --on-brand:#18130a; --era-accent:#e2be76;
+}
+:root[data-theme="dark"][data-era="retro"]{
+  --bg:#141410; --bg2:#0d0d0a; --surface:#1f1e18; --surface2:#181712; --line:#38352a; --brand:#d6ab74; --brand-deep:#a67c46; --brand-soft:#2c251c; --on-brand:#17120b; --era-accent:#d6ab74;
+}
+:root[data-theme="dark"][data-era="crt"]{
+  --bg:#10131c; --bg2:#0a0c13; --surface:#181e2c; --surface2:#131824; --line:#2d3650; --brand:#9cb4ff; --brand-deep:#6582db; --brand-soft:#212945; --on-brand:#0c1120; --era-accent:#c49bff;
+}
+:root[data-theme="dark"][data-era="modern"]{
+  --bg:#0f1618; --bg2:#0a1012; --surface:#162226; --surface2:#121b1f; --line:#283c42; --brand:#6ad0e0; --brand-deep:#369aab; --brand-soft:#182f36; --on-brand:#09171a; --era-accent:#6ad0e0;
+}
+
 *{box-sizing:border-box}
-html,body{margin:0}
-body{background:var(--bg);color:var(--ink);font-family:var(--font-body);font-size:15px;line-height:1.65;font-weight:600;-webkit-text-size-adjust:100%}
+html,body{margin:0;min-height:100%}
+body{
+  background-color:var(--bg);
+  background-image:
+    radial-gradient(ellipse 90% 55% at 50% -10%,var(--era-bg-tint),transparent 70%),
+    var(--paper-tex);
+  background-attachment:fixed;
+  color:var(--ink);font-family:var(--font-body);font-size:15px;line-height:1.65;font-weight:600;-webkit-text-size-adjust:100%;
+}
+/* 1920s / 1970s 加上極細微帳簿橫線紋理 */
+:root[data-era="classic"] body,:root[data-era="retro"] body{
+  background-image:
+    repeating-linear-gradient(180deg,transparent 0 27px,color-mix(in srgb,var(--line) 32%,transparent) 27px 28px),
+    radial-gradient(ellipse 90% 55% at 50% -10%,var(--era-bg-tint),transparent 70%),
+    var(--paper-tex);
+}
+/* 90s / 現代 加上細微點陣座標紙 */
+:root[data-era="crt"] body,:root[data-era="modern"] body{
+  background-image:
+    radial-gradient(color-mix(in srgb,var(--line) 55%,transparent) 1px,transparent 1px),
+    radial-gradient(ellipse 90% 55% at 50% -10%,var(--era-bg-tint),transparent 70%),
+    var(--paper-tex);
+  background-size:22px 22px,auto,180px 180px;
+}
+
 h1,h2,h3{font-family:var(--font-display);font-weight:400;margin:0;line-height:1.3;text-wrap:balance}
+:root[data-era="classic"] h1,:root[data-era="classic"] h2{font-family:var(--font-serif);font-weight:900;letter-spacing:.03em}
 p{margin:0}
 button{font:inherit;color:inherit;cursor:pointer}
-input,textarea,select{font:inherit;color:var(--ink)}
-:focus-visible{outline:2.5px solid var(--brand);outline-offset:2px}
-.num{font-family:var(--font-data);font-variant-numeric:tabular-nums;font-weight:400}
+input,textarea,select{font:inherit;color:var(--ink);font-weight:600}
+:focus-visible{outline:3px solid var(--brand);outline-offset:2px}
+.num{font-family:var(--font-data);font-variant-numeric:tabular-nums;font-weight:400;letter-spacing:.02em}
 .up{color:var(--up)} .down{color:var(--down)} .flat{color:var(--muted)}
 .muted{color:var(--muted)} .small{font-size:13px}
 .wrap{max-width:1440px;margin:0 auto;padding-inline:max(16px,env(safe-area-inset-left,0px))}
 .hide{display:none!important}
 
-.btn{appearance:none;border:1.5px solid var(--brand);background:var(--brand);color:var(--on-brand);border-radius:9px;padding:10px 18px;font-weight:800;min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:6px}
-.btn.ghost{background:transparent;color:var(--brand)}
-.btn.seal{background:var(--seal);border-color:var(--seal);color:#fff}
-.btn.sm{padding:4px 12px;min-height:34px;font-size:14px}
-.btn:disabled{opacity:.4;cursor:not-allowed}
-.tag{display:inline-block;font-size:12px;border:1px solid var(--line);border-radius:4px;padding:0 6px;color:var(--muted);white-space:nowrap;font-weight:700}
-.tag.signal{color:var(--brand);border-color:var(--brand)}
-.tag.noise{color:var(--warn);border-color:var(--warn)}
-.tag.scam{color:var(--seal);border-color:var(--seal)}
-.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
-.seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;flex:none}
-.seg button{appearance:none;border:0;background:transparent;padding:6px 14px;font-size:14px;min-height:38px;font-weight:700}
-.seg button[aria-pressed="true"]{background:var(--brand);color:var(--on-brand)}
-.seal-mark{display:grid;place-items:center;width:40px;height:40px;border:2.5px solid var(--seal);color:var(--seal);font-family:var(--font-display);font-size:24px;border-radius:7px;transform:rotate(-5deg);flex:none}
+/* ---------- 遊戲感基礎元件 ---------- */
+.btn{
+  appearance:none;border:2px solid var(--brand-deep);background:linear-gradient(180deg,color-mix(in srgb,var(--brand) 92%,#fff),var(--brand));
+  color:var(--on-brand);border-radius:11px;padding:10px 20px;font-weight:800;min-height:44px;
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  box-shadow:0 3px 0 var(--brand-deep),0 5px 12px rgba(20,30,45,.16);
+  transition:transform .12s ease,box-shadow .12s ease,filter .12s ease;
+}
+.btn:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 4px 0 var(--brand-deep),0 8px 16px rgba(20,30,45,.2);filter:brightness(1.04)}
+.btn:active:not(:disabled){transform:translateY(2px);box-shadow:0 1px 0 var(--brand-deep)}
+.btn.ghost{
+  background:var(--surface);color:var(--brand);border-color:var(--line-strong);
+  box-shadow:0 2px 0 var(--line);
+}
+.btn.ghost:hover:not(:disabled){border-color:var(--brand);background:var(--brand-soft);box-shadow:0 3px 0 color-mix(in srgb,var(--brand) 40%,var(--line))}
+.btn.ghost:active:not(:disabled){transform:translateY(1px);box-shadow:none}
+.btn.seal{
+  background:linear-gradient(180deg,color-mix(in srgb,var(--seal) 88%,#fff),var(--seal));
+  border-color:var(--seal-deep);color:#fff;
+  box-shadow:0 3px 0 var(--seal-deep),0 6px 14px color-mix(in srgb,var(--seal) 32%,transparent);
+}
+.btn.seal:hover:not(:disabled){box-shadow:0 4px 0 var(--seal-deep),0 8px 20px color-mix(in srgb,var(--seal) 42%,transparent)}
+.btn.seal:active:not(:disabled){transform:translateY(2px);box-shadow:0 1px 0 var(--seal-deep)}
+.btn.sm{padding:6px 14px;min-height:44px;font-size:14px;border-radius:9px}
+.btn:disabled{opacity:.42;cursor:not-allowed;box-shadow:none;transform:none}
+
+.tag{display:inline-flex;align-items:center;font-size:12px;border:1.5px solid var(--line-strong);border-radius:6px;padding:1px 7px;color:var(--muted);background:var(--surface2);white-space:nowrap;font-weight:800}
+.tag.signal{color:var(--brand);border-color:var(--brand);background:var(--brand-soft)}
+.tag.noise{color:var(--warn);border-color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,var(--surface))}
+.tag.scam{color:var(--seal);border-color:var(--seal);background:color-mix(in srgb,var(--seal) 12%,var(--surface))}
+
+.card{
+  background:var(--surface);border:1.5px solid var(--line);border-radius:var(--radius);padding:18px;min-width:0;
+  box-shadow:var(--shadow-sm),inset 0 1px 0 rgba(255,255,255,.55);
+  position:relative;
+}
+:root[data-era="classic"] .card{border-radius:6px;border-width:2px;box-shadow:var(--shadow-sm),inset 0 0 0 3px var(--surface),inset 0 0 0 4px color-mix(in srgb,var(--line) 70%,transparent)}
+
+.seg{display:inline-flex;border:1.5px solid var(--line-strong);border-radius:11px;overflow:hidden;flex:none;background:var(--surface2);padding:2px;gap:2px}
+.seg button{appearance:none;border:0;background:transparent;padding:6px 14px;font-size:14px;min-height:40px;font-weight:800;border-radius:8px;color:var(--muted);transition:background .14s,color .14s}
+.seg button:hover:not(:disabled){color:var(--ink)}
+.seg button[aria-pressed="true"]{background:var(--brand);color:var(--on-brand);box-shadow:0 2px 6px rgba(0,0,0,.15)}
+
+.seal-mark{
+  display:grid;place-items:center;width:44px;height:44px;
+  border:3px double var(--seal);color:var(--seal);background:color-mix(in srgb,var(--seal) 6%,var(--surface));
+  font-family:var(--font-serif);font-weight:900;font-size:24px;line-height:1;
+  border-radius:8px;transform:rotate(-6deg);flex:none;
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--seal) 35%,transparent),0 2px 6px color-mix(in srgb,var(--seal) 18%,transparent);
+}
+
+/* 溫穗角色微動態與對話框 */
+.sui-svg{filter:drop-shadow(0 6px 10px rgba(20,25,30,.15));animation:suifloat 4.2s ease-in-out infinite;transform-origin:center bottom}
+@keyframes suifloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+.av{border-radius:50%;box-shadow:0 2px 6px rgba(15,20,25,.16)}
 
 /* ---------- 首頁：劇本選擇 ---------- */
 .home{display:grid;gap:22px;padding-block:22px 40px}

@@ -916,10 +916,27 @@ function bindDeep() {
   r.addEventListener("change", save); t.addEventListener("input", save);
 }
 
+// ---------- 年代視覺主題（僅依畫面已可見資訊，不洩漏隱藏年份） ----------
+function eraOf(p) {
+  if (!p) return "";
+  if (p.fog === "blind" && hy()) return "retro";
+  const src = hy() ? packRange(p) : String(new Date(p.dates[p.start]).getFullYear());
+  const m = String(src).match(/\d{4}/);
+  const y = m ? +m[0] : 2000;
+  if (y < 1945) return "classic";
+  if (y < 1978) return "retro";
+  if (y < 1995) return "crt";
+  if (y < 2008) return "floor";
+  return "modern";
+}
+
 // ---------- render ----------
 function render() {
   closeModal();
   window.scrollTo(0, 0);
+  const inGame = ["intro", "play", "reveal", "rank", "debrief"].includes(S.view);
+  document.documentElement.dataset.view = S.view;
+  document.documentElement.dataset.era = inGame ? eraOf(S.pack) : "";
   ({ home: viewHome, login: viewLogin, lobby: viewLobby, intro: viewIntro, play: viewPlay, reveal: viewReveal, rank: viewRank, debrief: viewDebrief })[S.view]();
   if (S.view === "debrief") bindDeep();
 }
